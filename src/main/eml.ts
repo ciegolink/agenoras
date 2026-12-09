@@ -13,7 +13,7 @@ import { t } from './i18n';
 
 const MAX_BYTES = 50 * 1024 * 1024;
 const KEEP = 30; // the last opened ones stay available (attachments, forwarding)
-const store = new Map<string, { detail: MailDetail & { fileName: string }; files: AttachmentFile[] }>();
+const store = new Map<string, { detail: MailDetail & { fileName: string }; files: AttachmentFile[]; raw: Buffer }>();
 
 export const isEml = (accountId: string) => typeof accountId === 'string' && accountId.startsWith('eml:');
 
@@ -40,7 +40,7 @@ export async function loadEml(source: Buffer, name: string): Promise<string> {
   const parsed = await simpleParser(source);
   const id = `eml:${crypto.randomUUID()}`;
   const detail = { ...buildDetail({ id } as Account, '', 0, parsed), fileName: name };
-  store.set(id, { detail, files: splitAttachments(parsed).files });
+  store.set(id, { detail, files: splitAttachments(parsed).files, raw: source });
   while (store.size > KEEP) store.delete(store.keys().next().value!);
   return id;
 }
@@ -54,6 +54,13 @@ export async function loadEmlFile(file: string): Promise<string> {
 
 export function emlDetail(id: string): (MailDetail & { fileName: string }) | null {
   return store.get(id)?.detail ?? null;
+}
+
+// The file as it is (source view)
+export function emlRaw(id: string): Buffer {
+  const e = store.get(id);
+  if (!e) throw new Error(t('eml.gone'));
+  return e.raw;
 }
 
 export function emlFiles(id: string): AttachmentFile[] {

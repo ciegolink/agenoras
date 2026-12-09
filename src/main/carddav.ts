@@ -32,6 +32,7 @@ export interface Contact {
   title: string;
   emails: Labeled[];
   phones: Labeled[];
+  addresses: Labeled[]; // postal addresses (ADR), lines joined with "\n" – shown, not edited in Agenoras
   note: string;
   birthday: string;
   photo?: string; // data: URL if the vCard has an embedded photo
@@ -123,6 +124,15 @@ function text(v: unknown): string {
   return String(v);
 }
 
+// Postal address (ADR: post box; extended; street; locality; region; postal code; country) as lines:
+// street (and extended), "8000 Zürich", region, country
+function addressOf(p: ICAL.Property): string {
+  const v = p.getFirstValue() as unknown;
+  const f = (Array.isArray(v) ? v : String(v ?? '').split(';')).map((x) => (Array.isArray(x) ? x.filter(Boolean).join(', ') : String(x ?? '')).trim());
+  const [pobox, ext, street, locality, region, postal, country] = f;
+  return [street, ext, pobox, [postal, locality].filter(Boolean).join(' '), region, country].filter(Boolean).join('\n');
+}
+
 // Photo from the vCard (v4: data: URI, v3: ENCODING=b + TYPE). Links to web servers are not loaded.
 function photoOf(comp: ICAL.Component): string | undefined {
   const p = comp.getFirstProperty('photo');
@@ -155,6 +165,7 @@ export function parseVCard(data: string, url: string, bookId: string, accountId:
     .map((p) => ({ type: typeOf(p), value: text(p.getFirstValue()).replace(/^tel:/i, '') }))
     .filter((t) => t.value);
   const org = comp.getFirstPropertyValue('org') as unknown;
+  const addresses = comp.getAllProperties('adr').map((p) => ({ type: typeOf(p), value: addressOf(p) })).filter((a) => a.value);
 
   return {
     id: url,
@@ -167,6 +178,7 @@ export function parseVCard(data: string, url: string, bookId: string, accountId:
     title: text(comp.getFirstPropertyValue('title')),
     emails,
     phones,
+    addresses,
     note: text(comp.getFirstPropertyValue('note')),
     birthday: text(comp.getFirstPropertyValue('bday')).slice(0, 10),
     photo: photoOf(comp),

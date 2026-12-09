@@ -21,7 +21,7 @@ async function showMail(ref: MailRef, loadImages = false): Promise<void> {
   // an .eml file: its name instead of account and folder
   viewKicker = msg.fileName ? `${t('eml.file').toUpperCase()} · ${msg.fileName}` : `${accLabel(acc).toUpperCase()} · ${folderName.toUpperCase()}`;
   reader.innerHTML = `
-    <div class="reader-actions">${replyButtonsHtml()}<span class="spacer"></span><button class="icon-btn sm" data-action="print" aria-label="${esc(t('print.button'))}" title="${esc(t('print.buttonTip'))}">${ACT_ICONS.print}</button></div>
+    <div class="reader-actions">${replyButtonsHtml()}<span class="spacer"></span><button class="icon-btn sm" data-action="source" aria-label="${esc(t('mail.source'))}" title="${esc(t('mail.sourceTip'))}">${ACT_ICONS.source}</button><button class="icon-btn sm" data-action="print" aria-label="${esc(t('print.button'))}" title="${esc(t('print.buttonTip'))}">${ACT_ICONS.print}</button></div>
     ${metaHtml(msg, viewKicker, readable(acc?.color ?? '#969993'))}
     ${inviteCardHtml(msg)}
     <div id="body"></div>
@@ -39,6 +39,7 @@ el('#reader').addEventListener('click', async (e) => {
   if (action === 'reply' || action === 'replyAll') return void window.api.compose.open(replyOpts(msg, action === 'replyAll'));
   if (action === 'forward') return void window.api.compose.open(forwardOpts(msg));
   if (action === 'print') return printMail(bodyMsg ?? msg, viewKicker, setViewStatus);
+  if (action === 'source') return showSource(msg, setViewStatus);
   if (await reactionAction(msg, tgt, setViewStatus)) return;
   await attachmentAction(msg, tgt, setViewStatus);
 });
@@ -51,6 +52,11 @@ document.addEventListener('keydown', (e) => {
     if (!viewMsg) return;
     if (k === 'r') window.api.compose.open(replyOpts(viewMsg, e.shiftKey));
     else window.api.compose.open(forwardOpts(viewMsg));
+    return;
+  }
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && k === 'u') {
+    e.preventDefault();
+    if (viewMsg) showSource(viewMsg, setViewStatus);
     return;
   }
   if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'p') {

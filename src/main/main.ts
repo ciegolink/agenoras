@@ -113,7 +113,7 @@ import { availableLanguages, i18nData, initI18n, chromiumLocale, regionWeekStart
 import { writeFileSafe } from './files';
 import { cleanPrintFiles, openPrintPreview, PrintJob, registerPrintIpc } from './print';
 import { cleanPreviewFiles, DANGEROUS, guardWebviews, makePreview, registerPreviewIpc, ViewFile } from './preview';
-import { emlArg, emlDetail, emlFileName, emlFiles, isEml, loadEml, loadEmlFile, mailMeta } from './eml';
+import { emlArg, emlDetail, emlFileName, emlFiles, emlRaw, isEml, loadEml, loadEmlFile, mailMeta } from './eml';
 
 // Language: system language if lang/<code>.json exists – otherwise English.
 // The locale also drives date fields and formats (e.g. de-CH).
@@ -709,6 +709,23 @@ ipcMain.handle('preview:file', async (e, file: string) => {
 ipcMain.handle('preview:data', (e, filename: string, base64: string, contentType: string) =>
   makePreview({ filename: String(filename || 'attachment'), contentType: String(contentType || ''), content: Buffer.from(String(base64 ?? ''), 'base64') }, e.sender.id),
 );
+// Source of a mail: all headers and the body as plain text in the preview column ("Save" keeps it as .eml)
+ipcMain.handle('preview:source', async (e, accountId: string, folder: string, uid: number) => {
+  let raw: Buffer;
+  try {
+    if (isEml(String(accountId))) raw = emlRaw(String(accountId));
+    else {
+      const acc = getAccount(String(accountId));
+      if (!acc) throw new Error(t('err.accountNotFound'));
+      raw = await getRawMessage(acc, String(folder || 'INBOX'), Number(uid));
+    }
+  } catch (err) {
+    throw new Error(friendlyError(err));
+  }
+  const subject = (await mailMeta(raw).catch(() => ({ subject: '' }))).subject;
+  const name = `${subject.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').trim().slice(0, 100) || t('mail.noSubject')}.eml`;
+  return makePreview({ filename: name, contentType: 'message/rfc822', content: raw }, e.sender.id, 'text');
+});
 registerPreviewIpc();
 
 // All attachments of a mail into one folder (names made unique)
@@ -979,7 +996,8 @@ onOfflineCleared(() => freeSpace());
 setOfflineBusy(outboxBusy); // sending first, the offline sync waits
 
 // Mail
-const accountsFor = (accountId: string | null) => listAccounts().filter((a) => !accountId || a.id === accountId);
+// null = all accounts; a list = the accounts of an inbox group
+const accountsFor = (scope: string | string[] | null) => listAccounts().filter((a) => (Array.isArray(scope) ? scope.includes(a.id) : !scope || a.id === scope));
 
 // Folder tree of an account (with unread counts); offline from the cache
 // Folder management: create, rename, delete (IMAP). Cache and rules follow a renamed folder.
@@ -1040,12 +1058,12 @@ ipcMain.handle('mail:folders', async (_e, accountId: string) => {
 ipcMain.handle('mail:folders:cached', (_e, accountId: string) => getKv<FolderInfo[]>(`folders:${accountId}`) ?? []);
 
 // Straight from the cache – the renderer then fetches fresh data from the server.
-// No account = all inboxes; with account = selected folder of that account.
-ipcMain.handle('mail:cached', (_e, accountId: string | null, folder = 'INBOX') =>
+// No account = all inboxes; a list = the inboxes of a group; with account = selected folder of that account.
+ipcMain.handle('mail:cached', (_e, accountId: string | string[] | null, folder = 'INBOX') =>
   cachedMail<MailSummary>(accountsFor(accountId).map((a) => folderKey(a.id, folder))).map((m) => ({ ...m, folder: m.folder ?? folder })),
 );
 
-ipcMain.handle('mail:list', async (_e, accountId: string | null, folder = 'INBOX') => {
+ipcMain.handle('mail:list', async (_e, accountId: string | string[] | null, folder = 'INBOX') => {
   const accs = accountsFor(accountId);
   const results = await Promise.allSettled(accs.map((a) => fetchFolder(a, folder)));
   const mails: MailSummary[] = [];
@@ -1081,7 +1099,7 @@ ipcMain.handle('mail:inboxUnseen', async () => {
 
 // Scrolling down: the next 50 older mails per account, from the offline copy when it has them
 // before = smallest UID shown so far per account; done = nothing older left there
-ipcMain.handle('mail:older', async (_e, accountId: string | null, folder = 'INBOX', before: Record<string, number>) => {
+ipcMain.handle('mail:older', async (_e, accountId: string | string[] | null, folder = 'INBOX', before: Record<string, number>) => {
   const mails: MailSummary[] = [];
   const done: string[] = [];
   await Promise.all(
@@ -1713,6 +1731,56 @@ app.whenReady().then(() => {
   const ses = session.fromPartition(WEB_PARTITION);
   ses.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
   ses.setPermissionCheckHandler(() => false);
+  ses.on('will-download', (_e, item) => trackDownload(item));
+});
+
+// Downloads of the browser column: the system asks where to save, the column shows the progress
+// (bytes, percent, speed) with pause / cancel, then open / show in folder
+const downloads = new Map<string, Electron.DownloadItem>();
+function trackDownload(item: Electron.DownloadItem): void {
+  const id = crypto.randomUUID();
+  downloads.set(id, item);
+  let last = 0;
+  let lastBytes = 0;
+  let lastAt = Date.now();
+  let speed = 0;
+  const send = (force = false) => {
+    const now = Date.now();
+    if (!force && now - last < 250) return;
+    last = now;
+    const got = item.getReceivedBytes();
+    if (now - lastAt >= 1000) {
+      speed = Math.max(0, Math.round(((got - lastBytes) * 1000) / (now - lastAt)));
+      lastBytes = got;
+      lastAt = now;
+    }
+    win?.webContents.send('web:download', {
+      id,
+      name: item.getFilename(),
+      received: got,
+      total: item.getTotalBytes(),
+      speed: item.isPaused() ? 0 : speed,
+      state: item.getState(), // progressing | completed | cancelled | interrupted
+      paused: item.isPaused(),
+      saved: !!item.getSavePath(),
+    });
+  };
+  item.on('updated', () => send());
+  item.once('done', () => send(true));
+  send(true);
+}
+ipcMain.handle('web:download:act', async (_e, id: string, act: string) => {
+  const item = downloads.get(String(id));
+  if (!item) return;
+  if (act === 'pause') item.pause();
+  else if (act === 'resume' && item.canResume()) item.resume();
+  else if (act === 'cancel') item.cancel();
+  else if (act === 'show' && item.getSavePath()) shell.showItemInFolder(item.getSavePath());
+  else if (act === 'open' && item.getState() === 'completed') {
+    if (DANGEROUS.test(item.getSavePath())) return void shell.showItemInFolder(item.getSavePath()); // never started directly
+    const err = await shell.openPath(item.getSavePath());
+    if (err) throw new Error(err);
+  } else if (act === 'forget' && item.getState() !== 'progressing') downloads.delete(String(id));
 });
 // Right click in text: Electron shows no menu of its own. Spelling suggestions for a marked word,
 // add to the dictionary, cut / copy / paste. Our windows draw it like their other menus (common.ts);

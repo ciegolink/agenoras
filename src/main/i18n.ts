@@ -58,7 +58,8 @@ export function initI18n(choice?: string): I18nData {
   // month names, Swiss date and number format); without a region a sensible default
   const region = formatLocale().split('-')[1]?.toUpperCase() ?? '';
   const wanted = region ? `${lang}-${region}` : '';
-  const locale = wanted && Intl.DateTimeFormat.supportedLocalesOf(wanted).length ? wanted : lang === 'de' ? 'de-CH' : 'en-GB';
+  const fallback: Record<string, string> = { de: 'de-CH', fr: 'fr-FR', it: 'it-IT', es: 'es-ES' };
+  const locale = wanted && Intl.DateTimeFormat.supportedLocalesOf(wanted).length ? wanted : fallback[lang] ?? 'en-GB';
   data = { lang, locale, strings };
   return data;
 }

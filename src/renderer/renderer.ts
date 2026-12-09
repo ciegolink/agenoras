@@ -4,6 +4,7 @@
 let accounts: Account[] = [];
 let mails: MailSummary[] = [];
 let currentAccount: string | null = null;
+let currentGroup: string | null = null; // an inbox group instead of "All inboxes" (only with currentAccount null)
 let selectedKey = ''; // mail in the reading pane
 let selected = new Set<string>(); // selection in the list (Ctrl/Shift+click)
 let anchorKey = ''; // anchor for Shift+click
@@ -128,6 +129,51 @@ const saveSet = (key: string, set: Set<string>) => {
   }
 };
 const expandedAccs = readSet('mail.expandedAccounts');
+
+// Inbox groups (optional): like "All inboxes", but only for the chosen accounts, e.g. one per business
+interface InboxGroup {
+  id: string;
+  name: string;
+  accounts: string[];
+}
+const GROUPS_KEY = 'mail.inboxGroups';
+let inboxGroups: InboxGroup[] = (() => {
+  try {
+    const v = JSON.parse(localStorage.getItem(GROUPS_KEY) || '[]');
+    return Array.isArray(v) ? v.filter((g) => g && typeof g.id === 'string' && Array.isArray(g.accounts)) : [];
+  } catch {
+    return [];
+  }
+})();
+function saveGroups(): void {
+  try {
+    localStorage.setItem(GROUPS_KEY, JSON.stringify(inboxGroups));
+  } catch {
+    /* ignore */
+  }
+}
+const groupOf = (id: string | null) => (id ? inboxGroups.find((g) => g.id === id) : undefined);
+// accounts of a group that exist and are unlocked right now
+const groupAccounts = (g: InboxGroup) => g.accounts.filter((id) => accountOf(id));
+// what the list shows: one account, the accounts of a group, or all of them (null)
+const listScope = (): string | string[] | null => currentAccount ?? (groupOf(currentGroup) ? groupAccounts(groupOf(currentGroup)!) : null);
+const emptyGroup = () => !currentAccount && !inVirtual() && !!groupOf(currentGroup) && !groupAccounts(groupOf(currentGroup)!).length;
+const HIDE_ALL_KEY = 'mail.hideAllInboxes';
+let hideAllPref = localStorage.getItem(HIDE_ALL_KEY) === '1';
+const allHidden = () => hideAllPref && inboxGroups.length > 0;
+function setHideAll(on: boolean): void {
+  hideAllPref = on;
+  try {
+    localStorage.setItem(HIDE_ALL_KEY, on ? '1' : '0');
+  } catch {
+    /* ignore */
+  }
+}
+// "All inboxes" hidden: its place is taken by the first group
+function fixScope(): void {
+  if (allHidden() && !currentAccount && !inVirtual() && !groupOf(currentGroup)) currentGroup = inboxGroups[0].id;
+}
+const scopeKey = () => currentAccount ?? (currentGroup ? `group:${currentGroup}` : '*');
 const collapsedFolders = readSet('mail.collapsedFolders'); // "accountId|path"
 
 function toggleAccountOpen(id: string, open = !expandedAccs.has(id)): void {
@@ -188,16 +234,20 @@ function renderAccounts(): void {
 }
 
 function markActive(): void {
+  fixScope();
+  el('#side-mail .all-box').hidden = allHidden();
   document.querySelectorAll<HTMLElement>('.side .acc-row, .side [data-account=""]').forEach((b) => {
     const isAll = b.dataset.account === '';
-    b.classList.toggle('active', !inVirtual() && (isAll ? currentAccount === null : b.dataset.account === currentAccount && currentFolder === 'INBOX' && (!expandedAccs.has(currentAccount!) || !folderCache.get(currentAccount!)?.length)));
+    b.classList.toggle('active', !inVirtual() && (isAll ? currentAccount === null && !currentGroup : b.dataset.account === currentAccount && currentFolder === 'INBOX' && (!expandedAccs.has(currentAccount!) || !folderCache.get(currentAccount!)?.length)));
   });
   if (inVirtual()) document.querySelectorAll<HTMLElement>('.side .folder.active').forEach((f) => f.classList.remove('active'));
+  renderGroups();
   const acc = currentAccount ? accountOf(currentAccount) : null;
+  const grp = !currentAccount && !inVirtual() ? groupOf(currentGroup) : undefined;
   const lbl = labelView ? labels.find((l) => l.id === labelView) : null;
   if (el('.app').dataset.view === 'search') return renderVirtualList();
   el('#list-heading').textContent = outboxView ? t('outbox.title') : flaggedView ? t('mail.flaggedView') : lbl ? lbl.name : acc ? folderLabel(currentAccount, currentFolder) : t('folder.inbox');
-  el('#list-title').textContent = acc && !inVirtual() ? `${acc.name}.` : t('mail.allAccounts');
+  el('#list-title').textContent = acc && !inVirtual() ? `${acc.name}.` : grp ? `${grp.name}.` : t('mail.allAccounts');
   renderVirtualList();
 }
 
@@ -229,6 +279,145 @@ function renderVirtualList(showAll = false): void {
     .join('');
   box.innerHTML = outbox + star + cats + searches;
 }
+
+// Inbox groups in the sidebar, right below "All inboxes"
+const INBOX_ICO = svgIco('<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5h13L22 12v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-6Z"/>', 15);
+const groupUnread = (g: InboxGroup) =>
+  groupAccounts(g).reduce((n, id) => n + (unreadOf(id) ?? mails.filter((m) => m.accountId === id && !m.seen && (m.folder ?? 'INBOX') === 'INBOX').length), 0);
+
+function renderGroups(): void {
+  const box = document.querySelector<HTMLElement>('#group-list');
+  if (!box) return;
+  box.innerHTML = inboxGroups
+    .map((g) => {
+      const accs = groupAccounts(g).map(accountOf) as Account[];
+      const tip = accs.map((a) => accLabel(a)).join(', ') || t('groups.noAccounts');
+      const n = groupUnread(g);
+      return `<button class="box vbox group-box${currentGroup === g.id && !currentAccount && !inVirtual() ? ' active' : ''}" data-group="${esc(g.id)}" title="${esc(tip)}"><span class="vico group-ico">${INBOX_ICO}</span><span class="name">${esc(g.name)}</span><span class="count" data-group-count="${esc(g.id)}">${n || ''}</span></button>`;
+    })
+    .join('');
+}
+
+function paintGroupCounts(): void {
+  for (const g of inboxGroups) {
+    const c = document.querySelector<HTMLElement>(`[data-group-count="${CSS.escape(g.id)}"]`);
+    if (c) c.textContent = String(groupUnread(g) || '');
+  }
+}
+
+function openGroup(id: string): void {
+  if (!groupOf(id)) return;
+  flaggedView = false;
+  outboxView = false;
+  labelView = null;
+  currentAccount = null;
+  currentGroup = id;
+  currentFolder = 'INBOX';
+  clearQuickFilter();
+  clearReader();
+  renderAccounts();
+  loadMails();
+}
+
+function storeGroups(list: InboxGroup[]): void {
+  inboxGroups = list;
+  saveGroups();
+  if (currentGroup && !groupOf(currentGroup)) currentGroup = null;
+  renderAccounts();
+  if (!currentAccount && !inVirtual()) loadMails();
+}
+
+// Right click on "All inboxes": a new group; on a group: its accounts (ticks), rename, delete
+const groupMenu = document.createElement('div');
+groupMenu.className = 'ctx-menu';
+groupMenu.setAttribute('role', 'menu');
+groupMenu.hidden = true;
+document.body.appendChild(groupMenu);
+let groupMenuId = '';
+let groupMenuAt = { x: 0, y: 0 };
+const GROUP_ICO = svgIco('<path d="M22 14h-6l-2 3h-4l-2-3H2"/><path d="M5.5 6h13L22 14v5a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-5Z"/><path d="M12 2v6M9 5h6"/>');
+
+function showGroupMenu(): void {
+  const g = groupOf(groupMenuId);
+  const item = (act: string, ico: string, label: string, cls = '') => `<button type="button" role="menuitem" class="${cls}" data-group-act="${act}">${ico}<span>${esc(label)}</span></button>`;
+  groupMenu.innerHTML = g
+    ? `<div class="ctx-head">${esc(t('groups.accounts').toUpperCase())}</div>` +
+      accounts
+        .map((a) => {
+          const on = g.accounts.includes(a.id);
+          return `<button type="button" role="menuitemcheckbox" aria-checked="${on}" data-group-acc="${esc(a.id)}"><span class="grp-check${on ? ' on' : ''}">${on ? '✓' : ''}</span><span class="dot" style="background:${a.color}"></span><span>${esc(accLabel(a))}</span></button>`;
+        })
+        .join('') +
+      '<hr>' +
+      `<button type="button" role="menuitemcheckbox" aria-checked="${!hideAllPref}" data-group-act="toggleAll"><span class="grp-check">${hideAllPref ? '' : '✓'}</span><span>${esc(t('groups.showAll'))}</span></button>` +
+      item('new', GROUP_ICO, t('groups.new')) +
+      '<hr>' +
+      item('rename', svgIco('<path d="M4 20h4L19 9l-4-4L4 16z"/>'), t('groups.rename')) +
+      item('delete', ACT_ICONS.trash, t('groups.delete'), 'danger')
+    : item('new', GROUP_ICO, t('groups.new')) + (inboxGroups.length ? item('toggleAll', svgIco('<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><path d="m3 3 18 18"/>'), t('groups.hideAll')) : '');
+  groupMenu.hidden = false;
+  const r = groupMenu.getBoundingClientRect();
+  groupMenu.style.left = `${Math.max(6, Math.min(groupMenuAt.x, innerWidth - r.width - 6))}px`;
+  groupMenu.style.top = `${Math.max(6, Math.min(groupMenuAt.y, innerHeight - r.height - 6))}px`;
+}
+
+document.querySelector('#side-mail .all-box')!.addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+  groupMenuId = '';
+  groupMenuAt = { x: (e as MouseEvent).clientX, y: (e as MouseEvent).clientY };
+  showGroupMenu();
+});
+el('#group-list').addEventListener('contextmenu', (e) => {
+  const id = (e.target as HTMLElement).closest<HTMLElement>('[data-group]')?.dataset.group;
+  if (!id) return;
+  e.preventDefault();
+  groupMenuId = id;
+  groupMenuAt = { x: e.clientX, y: e.clientY };
+  showGroupMenu();
+});
+
+groupMenu.addEventListener('click', async (e) => {
+  const tgt = e.target as HTMLElement;
+  const accId = tgt.closest<HTMLElement>('[data-group-acc]')?.dataset.groupAcc;
+  const g = groupOf(groupMenuId);
+  if (accId && g) {
+    // the menu stays open, so several accounts can be ticked in one go
+    const list = g.accounts.includes(accId) ? g.accounts.filter((id) => id !== accId) : [...g.accounts, accId];
+    storeGroups(inboxGroups.map((x) => (x.id === g.id ? { ...x, accounts: list } : x)));
+    return showGroupMenu();
+  }
+  const act = tgt.closest<HTMLElement>('[data-group-act]')?.dataset.groupAct;
+  if (!act) return;
+  groupMenu.hidden = true;
+  if (act === 'toggleAll') {
+    setHideAll(!hideAllPref);
+    renderAccounts();
+    if (!currentAccount && !inVirtual()) loadMails();
+    return;
+  }
+  if (act === 'new') {
+    const name = await askFolderName(t('groups.new'), '', groupMenuAt);
+    if (!name) return;
+    const id = crypto.randomUUID();
+    storeGroups([...inboxGroups, { id, name, accounts: currentAccount ? [currentAccount] : [] }]);
+    openGroup(id);
+    // pick the accounts right away
+    groupMenuId = id;
+    showGroupMenu();
+  } else if (act === 'rename' && g) {
+    const name = await askFolderName(t('groups.rename'), g.name, groupMenuAt);
+    if (name && name !== g.name) storeGroups(inboxGroups.map((x) => (x.id === g.id ? { ...x, name } : x)));
+  } else if (act === 'delete' && g) {
+    storeGroups(inboxGroups.filter((x) => x.id !== g.id));
+    setStatus(t('groups.deleted', { name: g.name }));
+  }
+});
+document.addEventListener('mousedown', (e) => {
+  if (!groupMenu.contains(e.target as Node)) groupMenu.hidden = true;
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !groupMenu.hidden) groupMenu.hidden = true;
+});
 
 // Search folders: a search kept under a name, run again on every click (always up to date)
 function openSavedSearch(id: string): void {
@@ -451,6 +640,7 @@ function openVirtual(kind: string): void {
   outboxView = kind === 'outbox';
   labelView = kind.startsWith('label:') ? kind.slice(6) : null;
   currentAccount = null;
+  currentGroup = null;
   currentFolder = 'INBOX';
   clearQuickFilter();
   clearReader();
@@ -490,6 +680,7 @@ function paintCounts(): void {
   let n = 0;
   for (const a of accounts) n += unreadOf(a.id) ?? mails.filter((m) => m.accountId === a.id && !m.seen && (m.folder ?? 'INBOX') === 'INBOX').length;
   el('#count-all').textContent = n ? String(n) : '';
+  paintGroupCounts();
   if (n !== lastBadge) window.api.setBadge((lastBadge = n)); // same number on the app icon
 }
 let lastBadge = -1;
@@ -538,7 +729,7 @@ let olderMails: MailSummary[] = [];
 let olderCtx = '';
 let olderDone = new Set<string>();
 let olderLoading = false;
-const olderKey = () => `${currentAccount ?? '*'}|${currentAccount ? currentFolder : 'INBOX'}`;
+const olderKey = () => `${scopeKey()}|${currentAccount ? currentFolder : 'INBOX'}`;
 
 function withOlder(list: MailSummary[]): MailSummary[] {
   if (olderCtx !== olderKey()) {
@@ -554,7 +745,8 @@ function withOlder(list: MailSummary[]): MailSummary[] {
 async function loadOlder(): Promise<void> {
   if (olderLoading || inVirtual() || isSearchView() || !accounts.length) return;
   const folder = currentAccount ? currentFolder : 'INBOX';
-  const accs = (currentAccount ? accounts.filter((a) => a.id === currentAccount) : accounts).filter((a) => !olderDone.has(a.id));
+  const scope = listScope();
+  const accs = accounts.filter((a) => (Array.isArray(scope) ? scope.includes(a.id) : !scope || a.id === scope)).filter((a) => !olderDone.has(a.id));
   if (!accs.length) return;
   // smallest UID shown per account = where the next page starts
   const before: Record<string, number> = {};
@@ -568,7 +760,7 @@ async function loadOlder(): Promise<void> {
   olderLoading = true;
   paintOlderRow();
   try {
-    const res = await window.api.olderMail(currentAccount, folder, before);
+    const res = await window.api.olderMail(scope, folder, before);
     if (ctx !== olderKey()) return;
     res.done.forEach((id) => olderDone.add(id));
     olderMails = [...olderMails, ...res.mails];
@@ -599,6 +791,7 @@ el('#mail-list').addEventListener('scroll', () => {
 });
 
 async function loadMails(): Promise<void> {
+  fixScope();
   if (!accounts.length) {
     mails = [];
     renderList();
@@ -606,9 +799,10 @@ async function loadMails(): Promise<void> {
     return;
   }
   if (inVirtual()) return loadVirtual();
-  const forAccount = currentAccount;
+  const forAccount = listScope();
+  const forKey = scopeKey();
   const forFolder = currentAccount ? currentFolder : 'INBOX';
-  const stale = () => inVirtual() || forAccount !== currentAccount || forFolder !== (currentAccount ? currentFolder : 'INBOX');
+  const stale = () => inVirtual() || forKey !== scopeKey() || forFolder !== (currentAccount ? currentFolder : 'INBOX');
   // 1. straight from the local cache
   try {
     const cached = await window.api.cachedMail(forAccount, forFolder);
@@ -786,7 +980,7 @@ function renderList(): void {
   else if (listFilter === 'attach') shown = shown.filter((m) => m.hasAttachments);
   else if (listFilter === 'flagged') shown = shown.filter((m) => m.flagged);
   if (labelFilter) shown = shown.filter((m) => (mailLabels[labelKey(m)] ?? []).includes(labelFilter!));
-  const ctxNow = `${searchPage ? `search:${searchAccount}` : currentAccount}|${currentFolder}|${q}|${qf}|${listFilter}|${labelFilter}`;
+  const ctxNow = `${searchPage ? `search:${searchAccount}` : scopeKey()}|${currentFolder}|${q}|${qf}|${listFilter}|${labelFilter}`;
   const animateNew = ctxNow === listContext && listKeysBefore.size > 0 && !reduceMotion();
   listContext = ctxNow;
   // In Sent/Drafts the recipient matters, not yourself
@@ -852,7 +1046,7 @@ function renderList(): void {
     extraHtml +
     (rows
       .map((row) => (isThread(row) ? threadRowsHtml(row, rowOpts) : mailRowHtml(row, rowOpts)))
-      .join('') + (hiddenHits ? `<div class="list-more">${esc(t('search.moreHits', { n: hiddenHits }))}</div>` : '') + (qf && rows.length ? searchElsewhereHtml(qfRaw, true) : '') || (extraHtml || busy ? '' : qf ? searchElsewhereHtml(qfRaw, false) : `<div class="list-empty">${esc(q ? t('mail.noHits') : listFilter !== 'all' || labelFilter ? t('mail.noFiltered') : t('mail.folderEmpty'))}</div>`));
+      .join('') + (hiddenHits ? `<div class="list-more">${esc(t('search.moreHits', { n: hiddenHits }))}</div>` : '') + (qf && rows.length ? searchElsewhereHtml(qfRaw, true) : '') || (extraHtml || busy ? '' : qf ? searchElsewhereHtml(qfRaw, false) : `<div class="list-empty">${esc(q ? t('mail.noHits') : listFilter !== 'all' || labelFilter ? t('mail.noFiltered') : emptyGroup() ? t('groups.noAccounts') : t('mail.folderEmpty'))}</div>`));
   listKeysBefore = new Set(shownKeys);
   if (typeof renderLabelSidebar === 'function') renderLabelSidebar();
 }
@@ -1109,6 +1303,7 @@ async function openMail(key: string, loadImages = false): Promise<void> {
       ${replyButtonsHtml()}
       <span class="spacer"></span>
       <button class="icon-btn sm star-btn${flagged ? ' on' : ''}" data-action="flag" aria-pressed="${flagged}" aria-label="${esc(t(flagged ? 'mail.unflag' : 'mail.flag'))}" title="${esc(t(flagged ? 'mail.unflag' : 'mail.flag'))}">${flagged ? '★' : '☆'}</button>
+      <button class="icon-btn sm" data-action="source" aria-label="${esc(t('mail.source'))}" title="${esc(t('mail.sourceTip'))}">${ACT_ICONS.source}</button>
       <button class="icon-btn sm" data-action="print" aria-label="${esc(t('print.button'))}" title="${esc(t('print.buttonTip'))}">${ACT_ICONS.print}</button>
       <button class="icon-btn sm" data-action="window" aria-label="${esc(t('mail.openWindow'))}" title="${esc(t('mail.openWindow'))}">${ACT_ICONS.window}</button>
       <button class="icon-btn sm" data-action="unread" aria-label="${esc(t('mail.markUnread'))}" title="${esc(t('mail.markUnread'))}">${ACT_ICONS.unread}</button>
@@ -1755,7 +1950,8 @@ function openCompose(opts: ComposeOpts = {}): void {
     setStatus(t('mail.addAccountFirst'));
     return;
   }
-  window.api.compose.open({ accountId: currentAccount ?? undefined, ...opts });
+  const scope = listScope();
+  window.api.compose.open({ accountId: (Array.isArray(scope) ? scope[0] : scope) ?? undefined, ...opts });
 }
 
 function reply(all: boolean): void {
@@ -1974,7 +2170,7 @@ el('#btn-emlio-go').addEventListener('click', async () => {
 document.addEventListener('keydown', (e) => {
   if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
   const k = e.key.toLowerCase();
-  if (!['n', 'r', 'f', 'v'].includes(k)) return;
+  if (!['n', 'r', 'f', 'v', 'u'].includes(k)) return;
   if (k === 'r') e.preventDefault();
   if (document.querySelector('dialog[open]') || !movePick.hidden) return;
   const view = el('.app').dataset.view;
@@ -1985,6 +2181,11 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   if (view !== 'mail' && view !== 'search') return;
+  if (k === 'u' && !e.shiftKey) {
+    e.preventDefault();
+    if (currentMsg) showSource(currentMsg, setStatus);
+    return;
+  }
   if (k === 'r') reply(e.shiftKey);
   else if (k === 'f' && e.shiftKey) {
     e.preventDefault();
@@ -2003,6 +2204,7 @@ el('#reader').addEventListener('click', async (e) => {
   if (action === 'replyAll') return reply(true);
   if (action === 'forward') return forward();
   if (action === 'print') return printCurrentMail();
+  if (action === 'source' && currentMsg) return showSource(currentMsg, setStatus);
   if (action === 'move') return void openMovePicker(actionKeys());
   if (action === 'window' && currentMsg) return void window.api.mailview.open(parseKey(mailKey(currentMsg)));
   if (action === 'flag' && currentMsg) return toggleFlag([mailKey(currentMsg)]);
@@ -2069,6 +2271,8 @@ el('.side').addEventListener('click', (e) => {
     saveSet('mail.collapsedFolders', collapsedFolders);
     return renderAccounts();
   }
+  const grp = (e.target as HTMLElement).closest<HTMLElement>('[data-group]')?.dataset.group;
+  if (grp) return openGroup(grp);
   const b = (e.target as HTMLElement).closest<HTMLElement>('[data-account]');
   if (!b || b.closest('#side-contacts')) return;
   flaggedView = false;
@@ -2083,6 +2287,7 @@ el('.side').addEventListener('click', (e) => {
     saveSet('mail.expandedAccounts', expandedAccs);
   }
   currentAccount = account;
+  currentGroup = null;
   currentFolder = account ? folder : 'INBOX';
   clearQuickFilter();
   clearReader();
@@ -2608,6 +2813,7 @@ el('#mail-list').addEventListener('contextmenu', (e) => {
     item(allFlagged ? 'unflag' : 'flag', `<span class="ctx-star">${allFlagged ? '☆' : '★'}</span>`, t(allFlagged ? 'mail.unflag' : 'mail.flag')),
     '<hr>',
     item('move', ACT_ICONS.move, t('move.title')),
+    one ? item('source', ACT_ICONS.source, t('mail.source')) : '',
     item('exportEml', svgIco('<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/>'), t('emlio.exportMenu')),
     canArchive ? item('archive', ACT_ICONS.archive, t('mail.archive')) : '',
     allJunk ? item('notspam', ACT_ICONS.notSpam, t('mail.notSpam')) : canSpam ? item('spam', ACT_ICONS.spam, t('mail.spam')) : '',
@@ -2654,6 +2860,7 @@ ctx.addEventListener('click', async (e) => {
   if (action === 'archive' || action === 'delete') return removeMails(keys, action);
   if (action === 'move') return openMovePicker(keys, ctxAt);
   if (action === 'exportEml') return void openEmlio('export', keys);
+  if (action === 'source') return showSource(parseKey(keys[0]), setStatus);
   if (action === 'window') return void window.api.mailview.open(parseKey(keys[0]));
   if (action === 'pin') return pinMail(keys[0]);
   if (action.startsWith('label:')) return toggleLabel(keys, action.slice(6));
@@ -2898,6 +3105,7 @@ window.api.onMailSent(() => playSound(notify.sentSound ?? 'app:sentMail_Ding.wav
 window.api.onOpenMail(async (ref) => {
   setView('mail');
   currentAccount = ref.accountId;
+  currentGroup = null;
   currentFolder = ref.folder;
   clearQuickFilter();
   listFilter = 'all';

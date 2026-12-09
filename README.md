@@ -4,7 +4,7 @@ Desktop mail, calendar, contacts, tasks and news feeds in one app, built by [Cie
 <img width="100%" alt="main" src="screenshots/agenorasmain.jpg" />
 
 
-Agenoras is an Electron + TypeScript client for standard protocols: IMAP or POP3 and SMTP for mail, CalDAV for calendars and tasks, CardDAV for contacts, RSS/Atom for news feeds. It works with Nextcloud, iCloud, Gmail (app password), Dovecot/Postfix hosting and most other providers. Calendars, tasks and contacts can also be kept locally without a server. An optional offline AI writes, proofreads and translates mail on your own computer. The user interface is available in German and English.
+Agenoras is an Electron + TypeScript client for standard protocols: IMAP or POP3 and SMTP for mail, CalDAV for calendars and tasks, CardDAV for contacts, RSS/Atom for news feeds. It works with Nextcloud, iCloud, Gmail (app password), Dovecot/Postfix hosting and most other providers. Calendars, tasks and contacts can also be kept locally without a server. An optional offline AI writes, proofreads and translates mail on your own computer. The user interface is available in German, English, French, Italian and Spanish.
 
 [User manual](docs/USER_MANUAL.md) · [Wiki](https://github.com/ciegolink/agenoras/wiki) · [Issues](https://github.com/ciegolink/agenoras/issues) · [ciegolink.com](https://ciegolink.com) · [agenoras.com](https://agenoras.com)
 
@@ -282,7 +282,7 @@ The AI model runs locally in a separate process (`utilityProcess`). Texts are pr
 
 ## Translations
 
-UI strings live in `lang/<code>.json`. The app uses the system language if a file exists for it, otherwise English. To add a language, copy `lang/en.json` (for example to `lang/fr.json`) and translate it; missing keys fall back to English. Template placeholders work in both languages (`{{Vorname}}` = `{{FirstName}}`).
+UI strings live in `lang/<code>.json`. The app uses the system language if a file exists for it, otherwise English. To add a language, copy `lang/en.json` (for example to `lang/pt.json`) and translate it; missing keys fall back to English. Template placeholders work in every UI language (`{{Vorname}}` = `{{FirstName}}` = `{{Prénom}}` = `{{Nome}}` = `{{Nombre}}`); a new language's tokens go into `PH_ALIASES` in `src/renderer/compose.ts`.
 
 ## Tech stack
 

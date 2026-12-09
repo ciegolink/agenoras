@@ -1036,16 +1036,16 @@ el('#image-input').addEventListener('change', () => {
   input.value = '';
 });
 
-// Both languages are recognized – a template works regardless of the app language
+// All app languages are recognized – a template works regardless of the app language
 const PH_ALIASES: Record<string, string> = {
-  vorname: 'first', firstname: 'first',
-  nachname: 'last', lastname: 'last',
-  name: 'name',
-  firma: 'company', company: 'company',
-  'e-mail': 'email', email: 'email',
-  datum: 'date', date: 'date',
+  vorname: 'first', firstname: 'first', 'prénom': 'first', nome: 'first', nombre: 'first',
+  nachname: 'last', lastname: 'last', nomfamille: 'last', cognome: 'last', apellido: 'last',
+  name: 'name', nom: 'name', nomecompleto: 'name', nombrecompleto: 'name',
+  firma: 'company', company: 'company', entreprise: 'company', azienda: 'company', empresa: 'company',
+  'e-mail': 'email', email: 'email', 'correo': 'email',
+  datum: 'date', date: 'date', data: 'date', fecha: 'date',
 };
-const PLACEHOLDER_RE = /\{\{\s*(Vorname|FirstName|Nachname|LastName|Name|Firma|Company|E-Mail|Email|Datum|Date)\s*\}\}/gi;
+const PLACEHOLDER_RE = new RegExp(`\\{\\{\\s*(${Object.keys(PH_ALIASES).map((k) => k.replace(/[-]/g, '\\-')).join('|')})\\s*\\}\\}`, 'gi');
 const hasPlaceholders = () => new RegExp(PLACEHOLDER_RE.source, 'i').test(`${editor.textContent} ${cfield('subject').value}`);
 
 function placeholderValues(r: Recipient): Record<string, string> {

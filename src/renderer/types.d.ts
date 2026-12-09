@@ -211,6 +211,16 @@ interface PreviewData {
   text?: string;
   cut?: boolean;
 }
+interface WebDownload {
+  id: string;
+  name: string;
+  received: number;
+  total: number; // 0 = unknown
+  speed: number; // bytes per second
+  state: 'progressing' | 'completed' | 'cancelled' | 'interrupted';
+  paused: boolean;
+  saved: boolean; // a place to save was chosen
+}
 interface PrintOpts {
   pageSize: 'A4' | 'Letter';
   landscape: boolean;
@@ -457,6 +467,7 @@ interface Contact {
   title: string;
   emails: Labeled[];
   phones: Labeled[];
+  addresses?: Labeled[]; // postal addresses, lines joined with "\n" (older cache: missing)
   note: string;
   birthday: string;
   photo?: string;
@@ -549,9 +560,9 @@ interface Window {
     markFolderSeen(accountId: string, folder: string): Promise<number>;
     react(accountId: string, folder: string, uid: number, emoji: string): Promise<string>;
     junkToTrash(accountId: string): Promise<number>;
-    cachedMail(accountId: string | null, folder?: string): Promise<MailSummary[]>;
-    listMail(accountId: string | null, folder?: string): Promise<{ mails: MailSummary[]; errors: { accountId: string; message: string }[] }>;
-    olderMail(accountId: string | null, folder: string, before: Record<string, number>): Promise<{ mails: MailSummary[]; done: string[] }>;
+    cachedMail(accountId: string | string[] | null, folder?: string): Promise<MailSummary[]>;
+    listMail(accountId: string | string[] | null, folder?: string): Promise<{ mails: MailSummary[]; errors: { accountId: string; message: string }[] }>;
+    olderMail(accountId: string | string[] | null, folder: string, before: Record<string, number>): Promise<{ mails: MailSummary[]; done: string[] }>;
     inboxUnseen(): Promise<Record<string, number>>;
     setBadge(n: number): void;
     getMail(accountId: string, folder: string, uid: number, loadImages?: boolean, markRead?: boolean): Promise<MailDetail>;
@@ -580,6 +591,8 @@ interface Window {
     web: {
       external(url: string): Promise<void>;
       onOpen(cb: (url: string) => void): void;
+      onDownload(cb: (d: WebDownload) => void): void;
+      download(id: string, act: 'pause' | 'resume' | 'cancel' | 'open' | 'show' | 'forget'): Promise<void>;
     };
     pins: {
       list(): Promise<PinItem[]>;
@@ -662,6 +675,7 @@ interface Window {
       attachment(accountId: string, folder: string, uid: number, index: number): Promise<PreviewData>;
       file(file: string): Promise<PreviewData>;
       data(filename: string, base64: string, contentType: string): Promise<PreviewData>;
+      source(accountId: string, folder: string, uid: number): Promise<PreviewData>;
       save(token: string): Promise<string | null>;
       open(token: string): Promise<void>;
       release(token: string): Promise<void>;

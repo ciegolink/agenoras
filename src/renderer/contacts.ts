@@ -95,7 +95,7 @@ el('#side-contacts').addEventListener('click', async (e) => {
 // List
 function contactMatches(c: Contact, q: string): boolean {
   if (!q) return true;
-  const hay = [c.name, c.org, c.title, ...c.emails.map((x) => x.value), ...c.phones.map((x) => x.value.replace(/\s/g, ''))].join(' ').toLowerCase();
+  const hay = [c.name, c.org, c.title, ...c.emails.map((x) => x.value), ...c.phones.map((x) => x.value.replace(/\s/g, '')), ...(c.addresses ?? []).map((x) => x.value)].join(' ').toLowerCase();
   return hay.includes(q) || hay.includes(q.replace(/\s/g, ''));
 }
 
@@ -222,23 +222,34 @@ el('#contact-detail').addEventListener('click', (e) => {
   openCompose({ to: pickedList().filter((c) => c.emails.length).map((c) => asRecipient({ name: c.name, address: c.emails[0].value })) });
 });
 
+const C_ICO = {
+  copy: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>',
+  map: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21Z"/><circle cx="12" cy="9.5" r="2.5"/></svg>',
+};
+
 // Detail
 function renderContactDetail(): void {
   const c = contacts.find((x) => x.id === selectedContact);
   if (!c) return;
   const book = books.find((b) => b.id === c.bookId);
 
+  // every field with a copy button (on hover); addresses also open in OpenStreetMap
   const fields: string[] = [];
-  c.emails.forEach((m) =>
-    fields.push(`<div class="c-field"><span class="k">${esc(t('field.email').toUpperCase())} · ${esc(typeLabel(m.type))}</span><button class="v" data-mailto="${esc(m.value)}">${esc(m.value)}</button></div>`),
-  );
-  c.phones.forEach((p) => fields.push(`<div class="c-field"><span class="k">${esc(t('contacts.phone').toUpperCase())} · ${esc(typeLabel(p.type))}</span><span class="v">${esc(p.value)}</span></div>`));
+  const copyBtn = (text: string) => `<button type="button" class="icon-btn sm" data-copy="${esc(text)}" title="${esc(t('contacts.copy'))}" aria-label="${esc(t('contacts.copy'))}">${C_ICO.copy}</button>`;
+  const field = (label: string, value: string, copy: string, extra = '', cls = '') =>
+    `<div class="c-field${cls}"><span class="k">${esc(label)}</span>${value}<span class="c-acts">${extra}${copyBtn(copy)}</span></div>`;
+  c.emails.forEach((m) => fields.push(field(`${t('field.email').toUpperCase()} · ${typeLabel(m.type)}`, `<button class="v" data-mailto="${esc(m.value)}">${esc(m.value)}</button>`, m.value)));
+  c.phones.forEach((p) => fields.push(field(`${t('contacts.phone').toUpperCase()} · ${typeLabel(p.type)}`, `<span class="v">${esc(p.value)}</span>`, p.value)));
+  (c.addresses ?? []).forEach((a) => {
+    const map = `<button type="button" class="icon-btn sm" data-map="${esc(a.value.replace(/\n/g, ', '))}" title="${esc(t('contacts.map'))}" aria-label="${esc(t('contacts.map'))}">${C_ICO.map}</button>`;
+    fields.push(field(`${t('contacts.address').toUpperCase()} · ${typeLabel(a.type)}`, `<span class="v c-addr">${esc(a.value)}</span>`, a.value, map));
+  });
   if (c.birthday) {
     const d = new Date(c.birthday);
     const txt = isNaN(d.getTime()) ? c.birthday : d.toLocaleDateString(LOCALE, { day: 'numeric', month: 'long', year: 'numeric' });
-    fields.push(`<div class="c-field"><span class="k">${esc(t('contacts.birthday').toUpperCase())}</span><span class="v">${esc(txt)}</span></div>`);
+    fields.push(field(t('contacts.birthday').toUpperCase(), `<span class="v">${esc(txt)}</span>`, txt));
   }
-  if (c.note) fields.push(`<div class="c-field" style="grid-column: 1 / -1"><span class="k">${esc(t('field.note').toUpperCase())}</span><span class="v">${esc(c.note)}</span></div>`);
+  if (c.note) fields.push(field(t('field.note').toUpperCase(), `<span class="v">${esc(c.note)}</span>`, c.note, '', ' wide'));
 
   // Latest mails of this contact from the loaded inbox
   const addrs = new Set(c.emails.map((m) => m.value.toLowerCase()));
@@ -272,6 +283,20 @@ function renderContactDetail(): void {
 
 el('#contact-detail').addEventListener('click', (e) => {
   const tgt = e.target as HTMLElement;
+  const copy = tgt.closest<HTMLElement>('[data-copy]')?.dataset.copy;
+  if (copy !== undefined) {
+    navigator.clipboard.writeText(copy).then(
+      () => setContactsStatus(t('contacts.copied', { text: copy.replace(/\n/g, ', ').slice(0, 60) })),
+      (err) => setContactsStatus(errMsg(err)),
+    );
+    return;
+  }
+  const where = tgt.closest<HTMLElement>('[data-map]')?.dataset.map;
+  if (where) {
+    // like every web link: browser column or system browser (Settings → General → Open links)
+    window.open(`https://www.openstreetmap.org/search?query=${encodeURIComponent(where)}`, '_blank');
+    return;
+  }
   const to = tgt.closest<HTMLElement>('[data-mailto]')?.dataset.mailto;
   if (to) {
     openCompose({ to });
@@ -311,6 +336,7 @@ function printContact(c: Contact): void {
         [t('contacts.company'), c.org],
         ...c.emails.map((m): [string, string] => [kind(t('field.email'), m.type), m.value]),
         ...c.phones.map((p): [string, string] => [kind(t('contacts.phone'), p.type), p.value]),
+        ...(c.addresses ?? []).map((a): [string, string] => [kind(t('contacts.address'), a.type), a.value.replace(/\n/g, ', ')]),
         [t('contacts.birthday'), !bday ? '' : isNaN(bday.getTime()) ? c.birthday : bday.toLocaleDateString(LOCALE, { day: 'numeric', month: 'long', year: 'numeric' })],
       ],
       text: c.note,

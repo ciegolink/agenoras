@@ -148,6 +148,8 @@ Click **×** in the search field or press **Esc** to close the search and return
 
 The sidebar shows **All inboxes** (a unified inbox for all accounts) and below it a folder tree for each account, with unread counts. Click the arrow next to a folder to expand or collapse it; Agenoras remembers your choice.
 
+**Inbox groups** (optional): if you have several accounts that belong together, for example the sales and support addresses of one business, you can combine just their inboxes. Right-click **All inboxes** and choose **New inbox group…**, give it a name and tick the accounts that belong in it. The group appears below *All inboxes*, with its own unread count; it works like *All inboxes*, only for those accounts. New emails are written from the group's first account. Right-click a group to change its accounts, rename it or delete it. Deleting a group leaves the accounts and their emails as they are, and the single inboxes stay in the folder tree as before. Once you have a group, you can hide **All inboxes** if you don't need it: right-click it and choose **Hide “All inboxes”**. To bring it back, right-click a group and tick **Show “All inboxes”**. If you delete the last group, *All inboxes* comes back by itself.
+
 New mail arrives live without refreshing. To check manually, press **F5**. A folder first shows its newest 50 emails; scroll to the end of the list and the next older ones load (from the offline copy at once, if the account has one, otherwise from the server). They stay in the list until you open another folder.
 
 Right-click a folder for:
@@ -185,6 +187,10 @@ Emails can be saved to your disk as `.eml` files and `.eml` files can be added t
 
 - **Export**: select the emails in the list first (Ctrl+click, Shift+click, Ctrl+A), choose a folder on your disk and click **Export**. Each email becomes its own file named by date and subject, exactly as the server has it, with attachments.
 - **Import**: choose the target folder (any account and folder), click **Choose .eml files …**, pick one or more files and click **Import**. The emails are added as read, with their original date; on IMAP accounts they are stored on the server.
+
+### Source of an email
+
+To see who an email really went to and which way it took, click the **code button** (`</>`) above the email, press **Ctrl+U** or choose **Show source** in the right-click menu. The whole email appears as plain text in the column on the right: all header lines (To, Cc, Delivered-To, the Received chain, Return-Path …) and the content as the server has it. **Save** in the column stores it as an `.eml` file. This also works in an email opened in its own window and for opened `.eml` files.
 
 ### Right-click inside an email
 
@@ -417,11 +423,13 @@ If no task list appears, your CalDAV server needs a calendar that supports tasks
 
 ## 9. Contacts
 
-The contacts view lists all address books from your CardDAV accounts and local address books. The **Filter …** field above the list narrows it by name, company, email or phone.
+The contacts view lists all address books from your CardDAV accounts and local address books. The **Filter …** field above the list narrows it by name, company, email, phone or address.
 
 - **New contact**: first and last name, company, job title, emails and phone numbers (one per line), birthday, note and address book.
 - **Photo**: drop an image onto the photo area or click it. It is cropped to a square automatically. Contact photos are also shown next to emails from that person.
 - **Write email** starts a new email to the contact. **Recent emails** shows your latest correspondence.
+- **Copy a field**: move the mouse over an email address, phone number, address, birthday or note and click the copy button in its corner.
+- **Addresses** from your address book (e.g. synced from your phone or server) are shown with their kind (work, home). The map button opens the address in OpenStreetMap – in your browser or the browser column, as set under **Open links**. Addresses can't be edited in Agenoras yet; they stay unchanged when you edit the contact.
 - **Move to another address book**: open the contact, click **Edit** and choose a different **Address book**. Agenoras creates the contact there with all its details and removes it from the old one, also between a server and a local address book.
 - To create a contact from an email, click the sender's name and choose **Add as contact**; while writing, right-click a recipient.
 
@@ -479,7 +487,7 @@ The tabs, in this order: **General**, **Accounts**, **Senders & signatures**, **
 - **Language**: English, German or Match system (applies after a restart). Dates, times and numbers follow your system's region format, also when it differs from the language (e.g. English with Swiss formats: 01.11.2026, 14:05, 1'234.5)
 - **Week starts on**: by default like your region (Switzerland and Germany: Monday, USA: Sunday), or a fixed day
 - **Default email app**: make Agenoras the app for "Send email to …" links (see [The main window](#3-the-main-window))
-- **Open links**: **In the browser** (default) or **In Agenoras**: web links from emails, feeds, tasks and pins then open in a browser column on the right of the main window, with back, forward, reload, **Open in browser** and close. It runs separately from Agenoras in its own session, which is forgotten when Agenoras closes; websites can't use the camera, microphone or location there.
+- **Open links**: **In the browser** (default) or **In Agenoras**: web links from emails, feeds, tasks and pins then open in a browser column on the right of the main window, with back, forward, reload, **Open in browser** and close. It runs separately from Agenoras in its own session, which is forgotten when Agenoras closes; websites can't use the camera, microphone or location there. Downloads ask where to save the file and then show their progress below the address line (size, percent, speed) with **Pause** and **Cancel**; when finished, **Open** or show the file in its folder. A download keeps running when you close the column, and the status line tells you when it is done.
 - **Running in the background**: when closed, Agenoras keeps running in the tray
 - **Start when you log in**: Agenoras starts with your computer (Windows, macOS and Linux). With **Start in the background** it only appears in the tray and fetches your mail without opening a window. Available in the installed app, not when started from the source code.
 - **Updates** are not here but in **About Agenoras** (gear menu): see below.
@@ -565,6 +573,7 @@ On macOS, use **Cmd** instead of **Ctrl**.
 | Mail, mail window | **Ctrl+Shift+R** | Reply all |
 | Mail, mail window | **Ctrl+Shift+F** | Forward |
 | Mail | **Ctrl+Shift+V** | Move the selected or open emails to a folder |
+| Mail, mail window | **Ctrl+U** | Show the source of the email (all headers) |
 | Mail | **F5** | Refresh |
 | Mail | **Del** | Delete selected emails |
 | Mail | **Ctrl+Z** | Undo the last delete or move |

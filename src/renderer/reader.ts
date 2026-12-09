@@ -23,6 +23,7 @@ const ACT_ICONS = {
   newEvent: svgIco('<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/><path d="M12 13v5M9.5 15.5h5"/>', 16),
   newTask: svgIco('<rect x="3" y="3" width="18" height="18" rx="4"/><path d="m8 12 3 3 5-6"/>', 16),
   move: svgIco('<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M10 13h6"/><path d="m13.5 10.5 2.5 2.5-2.5 2.5"/>'),
+  source: svgIco('<path d="m8 8-4 4 4 4"/><path d="m16 8 4 4-4 4"/><path d="m13.5 5-3 14"/>'),
   print: svgIco('<path d="M6 9V3h12v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M6 14h12v7H6z"/>'),
   newContact: svgIco('<circle cx="10" cy="8" r="4"/><path d="M3 20a7 7 0 0 1 12.5-4.3"/><path d="M19 14v6M16 17h6"/>', 16),
 };
@@ -513,6 +514,11 @@ async function attachmentAction(msg: MailDetail, target: HTMLElement, status: (s
     status(errMsg(err));
   }
   return true;
+}
+
+// Source of a mail (all headers, the body as it is) in the preview column – also with the attachment preview off
+function showSource(msg: { accountId: string; folder: string; uid: number }, status: (s: string) => void): void {
+  void showPreview(() => window.api.preview.source(msg.accountId, msg.folder || 'INBOX', msg.uid), status);
 }
 
 // Right-click on an attachment: view (if it can be shown), save, open with app, save all.

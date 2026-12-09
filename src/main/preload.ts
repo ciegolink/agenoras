@@ -70,9 +70,9 @@ contextBridge.exposeInMainWorld('api', {
     count: (accountId: string, path: string) => ipcRenderer.invoke('folder:count', accountId, path),
     remove: (accountId: string, path: string) => ipcRenderer.invoke('folder:delete', accountId, path),
   },
-  cachedMail: (accountId: string | null, folder?: string) => ipcRenderer.invoke('mail:cached', accountId, folder),
-  listMail: (accountId: string | null, folder?: string) => ipcRenderer.invoke('mail:list', accountId, folder),
-  olderMail: (accountId: string | null, folder: string, before: Record<string, number>) => ipcRenderer.invoke('mail:older', accountId, folder, before),
+  cachedMail: (accountId: string | string[] | null, folder?: string) => ipcRenderer.invoke('mail:cached', accountId, folder),
+  listMail: (accountId: string | string[] | null, folder?: string) => ipcRenderer.invoke('mail:list', accountId, folder),
+  olderMail: (accountId: string | string[] | null, folder: string, before: Record<string, number>) => ipcRenderer.invoke('mail:older', accountId, folder, before),
   inboxUnseen: () => ipcRenderer.invoke('mail:inboxUnseen'),
   setBadge: (n: number) => ipcRenderer.send('badge:set', n),
   getMail: (accountId: string, folder: string, uid: number, loadImages?: boolean, markRead = true) => ipcRenderer.invoke('mail:get', accountId, folder, uid, !!loadImages, markRead),
@@ -110,6 +110,10 @@ contextBridge.exposeInMainWorld('api', {
     onOpen: (cb: (url: string) => void) => {
       ipcRenderer.on('web:open', (_e, url) => cb(url));
     },
+    onDownload: (cb: (d: unknown) => void) => {
+      ipcRenderer.on('web:download', (_e, d) => cb(d));
+    },
+    download: (id: string, act: string) => ipcRenderer.invoke('web:download:act', id, act),
   },
   pins: {
     list: () => ipcRenderer.invoke('pins:list'),
@@ -173,6 +177,7 @@ contextBridge.exposeInMainWorld('api', {
     attachment: (accountId: string, folder: string, uid: number, index: number) => ipcRenderer.invoke('preview:attachment', accountId, folder, uid, index),
     file: (file: string) => ipcRenderer.invoke('preview:file', file),
     data: (filename: string, base64: string, contentType: string) => ipcRenderer.invoke('preview:data', filename, base64, contentType),
+    source: (accountId: string, folder: string, uid: number) => ipcRenderer.invoke('preview:source', accountId, folder, uid),
     save: (token: string) => ipcRenderer.invoke('preview:save', token),
     open: (token: string) => ipcRenderer.invoke('preview:open', token),
     release: (token: string) => ipcRenderer.invoke('preview:release', token),

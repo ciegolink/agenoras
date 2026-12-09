@@ -86,12 +86,13 @@ export function guardWebviews(w: BrowserWindow, webPartition?: string): void {
   });
 }
 
-export async function makePreview(file: ViewFile, owner: number) {
+// forceKind: show it as this kind regardless of the name (the source of a mail as text)
+export async function makePreview(file: ViewFile, owner: number, forceKind?: Kind) {
   // the oldest previews of this window go
   const mine = [...items].filter(([, it]) => it.owner === owner).map(([k]) => k);
   for (const k of mine.slice(0, Math.max(0, mine.length - PER_WINDOW + 1))) release(k);
   const token = crypto.randomUUID();
-  const kind = viewKind(file.filename, file.contentType);
+  const kind = forceKind ?? viewKind(file.filename, file.contentType);
   let dir: string | null = null;
   let url: string | undefined;
   if (kind === 'pdf') {

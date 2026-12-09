@@ -114,6 +114,10 @@ body.agenda-on .app[data-view="mail"] { --agenda-col: 300px; }
 .side-part { display: flex; flex-direction: column; gap: 2px; flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 0 12px 8px; }
 /* in the scrolling part nothing may shrink (the "New mail" button would lose its height) */
 .side-part > * { flex-shrink: 0; }
+/* the "New …" button stays at the top while the sidebar scrolls; the ring in the sidebar colour hides rows passing under it */
+.side-part > .btn.primary:first-child { position: sticky; top: 0; z-index: 2; box-shadow: 0 0 0 6px var(--bg-deep); }
+/* a filter would also lighten the ring – here only the button colour gets lighter */
+.side-part > .btn.primary:first-child:hover:not(:disabled) { filter: none; background: color-mix(in srgb, var(--accent) 88%, #fff); }
 .label { font-family: var(--mono); font-size: 9.5px; letter-spacing: 2.5px; color: var(--muted); padding: 14px 8px 5px; }
 .box, .folder { display: flex; align-items: center; gap: 9px; width: 100%; padding: 6px 8px; border-radius: 6px; border: var(--bw) solid transparent; background: transparent; color: var(--text-2); font-size: 13px; text-align: left; cursor: pointer; }
 .box:hover, .folder:hover { background: rgba(var(--fg-rgb), 0.05); }
@@ -1086,6 +1090,10 @@ select optgroup { color: var(--muted); font-style: normal; }
 .icon-btn.star-btn.on { color: #E0A458; border-color: rgba(224, 164, 88, 0.6); }
 .ctx-star { width: 15px; text-align: center; color: #E0A458; }
 .vbox .vico { width: 15px; display: inline-flex; justify-content: center; flex: none; }
+/* inbox groups: the same inbox symbol as "All inboxes", a little quieter */
+.group-ico { color: var(--text-2); }
+.group-box.active .group-ico { color: var(--accent-text); }
+.grp-check { width: 14px; flex: none; text-align: center; color: var(--accent-text); font-weight: 700; }
 .star-ico { color: #E0A458; font-size: 14px; line-height: 1; }
 #virtual-list .drop-target { outline: var(--bw) dashed var(--accent-text); outline-offset: -2px; background: var(--accent-soft); }
 
@@ -1260,6 +1268,7 @@ dialog .inv-check { align-self: flex-end; padding-bottom: 6px; }
 /* All inboxes with icon, filters with icons */
 .all-box .all-ico { color: var(--accent-text); display: inline-flex; justify-content: center; width: 15px; flex: none; }
 .all-box { font-weight: 700; color: var(--text); }
+.all-box[hidden] { display: none; }
 .seg button { display: inline-flex; align-items: center; gap: 4px; }
 .seg-ico { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 
@@ -1438,3 +1447,27 @@ body.att-on.view-page > #reader, body.att-on.view-page > .solo-status, body.att-
 .ap-body.ap-full img { max-width: none; max-height: none; margin: 12px; cursor: zoom-out; }
 .ap-body[data-kind="text"] { align-items: stretch; justify-content: stretch; }
 .ap-body pre { margin: 0; padding: 16px 18px; width: 100%; box-sizing: border-box; font: 12.5px/1.55 var(--mono); color: var(--text); background: var(--bg-raise); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Browser column: downloads */
+.web-downloads { display: flex; flex-direction: column; gap: 2px; max-height: 40%; overflow-y: auto; padding: 6px 8px; border-bottom: 1px solid var(--line); background: var(--bg-raise); }
+.web-downloads[hidden] { display: none; }
+.dl-row { display: flex; align-items: center; gap: 6px; padding: 5px 4px 5px 6px; border-radius: 6px; }
+.dl-row .icon-btn { flex: none; }
+.dl-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.dl-main b { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dl-bar { height: 4px; border-radius: 2px; background: rgba(var(--fg-rgb), 0.1); overflow: hidden; }
+.dl-bar span { display: block; height: 100%; background: var(--accent); transition: width 0.25s; }
+.dl-bar.busy span { width: 35% !important; animation: dlBusy 1.2s ease-in-out infinite; }
+@keyframes dlBusy { 0% { transform: translateX(-100%); } 100% { transform: translateX(300%); } }
+.dl-row.paused .dl-bar span { background: var(--muted); }
+.dl-row.cancelled .dl-bar span, .dl-row.interrupted .dl-bar span { background: var(--danger, #c0392b); width: 100% !important; opacity: 0.5; }
+.dl-text { font: 10.5px var(--mono); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dl-row.completed .dl-text { color: var(--accent-text); }
+
+/* Contact fields: copy (and map) buttons in the top right corner on hover */
+.c-field { position: relative; }
+.c-field.wide { grid-column: 1 / -1; }
+.c-field .c-acts { position: absolute; top: 6px; right: 6px; display: flex; gap: 4px; opacity: 0; transition: opacity 0.12s; }
+.c-field:hover .c-acts, .c-field .c-acts:focus-within { opacity: 1; }
+.c-field .c-acts .icon-btn { background: var(--bg-raise); }
+.c-field .v.c-addr { white-space: pre-line; }
