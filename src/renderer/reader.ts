@@ -584,13 +584,16 @@ function quoteHtml(msg: MailDetail): string {
 
 function replyOpts(msg: MailDetail, all: boolean): ComposeOpts {
   const to = msg.replyTo || msg.fromAddress;
+  // with the sender's name, so {{FirstName}} works in the text and in the layout
+  const name = msg.replyTo ? '' : (msg.fromName ?? '').replace(/[",;<>\n]+/g, ' ').trim(); // the recipient field splits at , and ;
+  const named = name && name !== to ? `"${name}" <${to}>` : to;
   // The compose window filters out own addresses (it knows all aliases)
   const cc = all ? [...new Set([...msg.toList, ...msg.ccList])].filter((a) => a.toLowerCase() !== to.toLowerCase()) : [];
   return {
     accountId: msg.accountId,
     matchAddresses: [...msg.toList, ...msg.ccList],
     deliveredTo: msg.deliveredTo ?? [],
-    to: [to],
+    to: [named],
     cc,
     subject: withPrefix('Re', msg.subject),
     quoteHtml: quoteHtml(msg),

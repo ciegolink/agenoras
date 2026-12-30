@@ -1,7 +1,7 @@
 import { ImapFlow, MessageStructureObject } from 'imapflow';
 import { simpleParser } from 'mailparser';
 import type { Socket } from 'node:net';
-import { Account, getAccount, getPassword } from './accounts';
+import { Account, getAccount, getPassword, listAccounts } from './accounts';
 import { accessToken, forgetToken } from './oauth';
 import { t } from './i18n';
 import { log, resolved } from './log';
@@ -89,6 +89,12 @@ export function setOnReconnect(fn: (accountId: string) => void): void {
   onReconnect = fn;
 }
 
+// Every successful connect, also the first one (the offline sync catches up then)
+let onConnected: (accountId: string) => void = () => {};
+export function setOnConnected(fn: (accountId: string) => void): void {
+  onConnected = fn;
+}
+
 export function setOnNewMail(fn: (accountId: string, grew: boolean) => void): void {
   onNew = fn;
   pop.setOnNew(fn);
@@ -149,8 +155,32 @@ function getClient(acc: Account): Promise<ImapFlow> {
   return p;
 }
 
+// One pending reconnect per account, however many attempts failed meanwhile
+const retries = new Map<string, NodeJS.Timeout>();
+function reconnectLater(id: string, ms: number): void {
+  clearTimeout(retries.get(id));
+  retries.set(
+    id,
+    setTimeout(() => {
+      retries.delete(id);
+      const still = getAccount(id);
+      if (still && !stopping) getClient(still).catch(() => {}); // failure is logged in connectClient
+    }, ms),
+  );
+}
+
 async function connectClient(acc: Account): Promise<ImapFlow> {
-  const c = makeClient(acc, acc.oauth ? { accessToken: await accessToken(acc) } : await getPassword(acc.id));
+  let secret: Secret;
+  try {
+    secret = acc.oauth ? { accessToken: await accessToken(acc) } : await getPassword(acc.id);
+  } catch (err) {
+    // No token (e.g. offline): there is no connection yet whose "close" would bring the next attempt.
+    // Access revoked: only signing in again helps.
+    log('error', 'IMAP', acc.email, friendlyError(err));
+    if (acc.oauth && (err as Error)?.message !== t('oauth.reauth')) reconnectLater(acc.id, 30_000);
+    throw err;
+  }
+  const c = makeClient(acc, secret);
   c.on('exists', (data: { path?: string; count?: number; prevCount?: number }) => {
     if (!data?.path || data.path === 'INBOX') onNew(acc.id, (data?.count ?? 0) > (data?.prevCount ?? 0));
   });
@@ -167,10 +197,7 @@ async function connectClient(acc: Account): Promise<ImapFlow> {
     if (wasActive) clients.delete(acc.id);
     if (!stopping && getAccount(acc.id)) {
       if (wasActive) log('warn', 'IMAP', acc.email, t('log.connLost') + (dropReason ? ` (${dropReason})` : ''));
-      setTimeout(() => {
-        const still = getAccount(acc.id);
-        if (still && !stopping) getClient(still).catch(() => {}); // failure is logged in getClient
-      }, wasActive ? 5_000 : 30_000);
+      reconnectLater(acc.id, wasActive ? 5_000 : 30_000);
     }
   });
 
@@ -195,6 +222,7 @@ async function connectClient(acc: Account): Promise<ImapFlow> {
   wasConnected.add(acc.id);
   resolved('IMAP', acc.email);
   resolved('Offline', acc.email); // connected again: the offline sync's complaints are over too
+  onConnected(acc.id);
   return c;
 }
 
@@ -260,7 +288,7 @@ const SPECIAL_NAMES: [string, RegExp][] = [
 export async function listFolders(acc: Account): Promise<FolderInfo[]> {
   if (pop.isPop(acc)) return pop.listFolders(acc);
   const c = await getClient(acc);
-  const boxes = await c.list({ statusQuery: { unseen: true } });
+  const boxes = (await c.list({ statusQuery: { unseen: true } }));
   const isInbox = (path: string) => path.toUpperCase() === 'INBOX';
   const byPath = new Map(boxes.map((b) => [b.path, b]));
   const selectable = (b: (typeof boxes)[number]) => !b.flags?.has('\\Noselect') && !b.flags?.has('\\NonExistent');
@@ -872,13 +900,13 @@ export async function closeAccount(id: string): Promise<void> {
 }
 
 // After sleep the sockets are usually dead without noticing: start fresh right away, without a warning
+// Also accounts without a connection: they were waiting for their next attempt
 export function reconnectAll(): void {
-  for (const [id, c] of clients) {
+  for (const [id, c] of [...clients]) {
     clients.delete(id);
     c.close();
-    const acc = getAccount(id);
-    if (acc) getClient(acc).catch(() => {});
   }
+  for (const acc of listAccounts()) if (!pop.isPop(acc)) getClient(acc).catch(() => {});
 }
 
 export async function closeAll(): Promise<void> {

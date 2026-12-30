@@ -16,7 +16,16 @@ let shownContactIds: string[] = [];
 let contactsLoaded = false;
 let editingContact: Contact | null = null;
 
-const typeLabel = (type: string) => t(`contacts.type.${['work', 'home', 'cell', 'fax'].includes(type) ? type : 'other'}`).toUpperCase();
+const typeName = (type: string) => t(`contacts.type.${['work', 'home', 'cell', 'fax'].includes(type) ? type : 'other'}`);
+// Birthday as text, also without a year ("--04-12")
+function birthdayText(v: string): string {
+  const noYear = v.startsWith('--');
+  const d = new Date(`${noYear ? `2000${v.slice(1)}` : v}T12:00`);
+  return isNaN(d.getTime()) ? v : d.toLocaleDateString(LOCALE, { day: 'numeric', month: 'long', ...(noYear ? {} : { year: 'numeric' }) });
+}
+const webUrl = (v: string) => (/^[a-z][a-z0-9+.-]*:\/\//i.test(v) ? v : `https://${v}`);
+
+const typeLabel = (type: string) => typeName(type).toUpperCase();
 
 function setContactsStatus(text: string): void {
   el('#contacts-status').textContent = text;
@@ -95,7 +104,7 @@ el('#side-contacts').addEventListener('click', async (e) => {
 // List
 function contactMatches(c: Contact, q: string): boolean {
   if (!q) return true;
-  const hay = [c.name, c.org, c.title, ...c.emails.map((x) => x.value), ...c.phones.map((x) => x.value.replace(/\s/g, '')), ...(c.addresses ?? []).map((x) => x.value)].join(' ').toLowerCase();
+  const hay = [c.name, c.org, c.title, ...c.emails.map((x) => x.value), ...c.phones.map((x) => x.value.replace(/\s/g, '')), ...(c.addresses ?? []).map((x) => x.value), ...(c.urls ?? []).map((x) => x.value)].join(' ').toLowerCase();
   return hay.includes(q) || hay.includes(q.replace(/\s/g, ''));
 }
 
@@ -244,9 +253,9 @@ function renderContactDetail(): void {
     const map = `<button type="button" class="icon-btn sm" data-map="${esc(a.value.replace(/\n/g, ', '))}" title="${esc(t('contacts.map'))}" aria-label="${esc(t('contacts.map'))}">${C_ICO.map}</button>`;
     fields.push(field(`${t('contacts.address').toUpperCase()} · ${typeLabel(a.type)}`, `<span class="v c-addr">${esc(a.value)}</span>`, a.value, map));
   });
+  (c.urls ?? []).forEach((u) => fields.push(field(t('contacts.website').toUpperCase(), `<button class="v" data-web="${esc(webUrl(u.value))}">${esc(u.value.replace(/^https?:\/\//i, '').replace(/\/$/, ''))}</button>`, u.value)));
   if (c.birthday) {
-    const d = new Date(c.birthday);
-    const txt = isNaN(d.getTime()) ? c.birthday : d.toLocaleDateString(LOCALE, { day: 'numeric', month: 'long', year: 'numeric' });
+    const txt = birthdayText(c.birthday);
     fields.push(field(t('contacts.birthday').toUpperCase(), `<span class="v">${esc(txt)}</span>`, txt));
   }
   if (c.note) fields.push(field(t('field.note').toUpperCase(), `<span class="v">${esc(c.note)}</span>`, c.note, '', ' wide'));
@@ -291,6 +300,8 @@ el('#contact-detail').addEventListener('click', (e) => {
     );
     return;
   }
+  const web = tgt.closest<HTMLElement>('[data-web]')?.dataset.web;
+  if (web) return void window.open(web, '_blank'); // only http(s) gets opened (main process)
   const where = tgt.closest<HTMLElement>('[data-map]')?.dataset.map;
   if (where) {
     // like every web link: browser column or system browser (Settings → General → Open links)
@@ -326,7 +337,6 @@ function printContact(c: Contact): void {
   const book = books.find((b) => b.id === c.bookId);
   // the kind only when it is known (contacts made in Agenoras have none)
   const kind = (label: string, type: string) => (['work', 'home', 'cell', 'fax'].includes(type) ? `${label} · ${t(`contacts.type.${type}`)}` : label);
-  const bday = c.birthday ? new Date(c.birthday) : null;
   openPrint(
     {
       kicker: book ? printKicker(book.name, book.accountName) : '',
@@ -337,7 +347,8 @@ function printContact(c: Contact): void {
         ...c.emails.map((m): [string, string] => [kind(t('field.email'), m.type), m.value]),
         ...c.phones.map((p): [string, string] => [kind(t('contacts.phone'), p.type), p.value]),
         ...(c.addresses ?? []).map((a): [string, string] => [kind(t('contacts.address'), a.type), a.value.replace(/\n/g, ', ')]),
-        [t('contacts.birthday'), !bday ? '' : isNaN(bday.getTime()) ? c.birthday : bday.toLocaleDateString(LOCALE, { day: 'numeric', month: 'long', year: 'numeric' })],
+        ...(c.urls ?? []).map((u): [string, string] => [t('contacts.website'), u.value]),
+        [t('contacts.birthday'), c.birthday ? birthdayText(c.birthday) : ''],
       ],
       text: c.note,
       photo: c.photo,
@@ -402,6 +413,84 @@ const ctForm = el<HTMLFormElement>('#form-contact');
 const ctField = (n: string) => ctForm.elements.namedItem(n) as HTMLInputElement;
 const ctBook = () => ctForm.elements.namedItem('book') as HTMLSelectElement;
 
+// E-mails, phones, addresses, websites: one row each, with its kind and × to remove it
+type RowKind = 'emails' | 'phones' | 'addresses' | 'urls';
+const ROW_KINDS: Record<RowKind, { label: string; add: string; types: string[]; input: string }> = {
+  emails: { label: 'field.email', add: 'contacts.addEmail', types: ['home', 'work', 'other'], input: 'type="text" inputmode="email"' },
+  phones: { label: 'contacts.phone', add: 'contacts.addPhone', types: ['cell', 'home', 'work', 'fax', 'other'], input: 'type="tel"' },
+  addresses: { label: 'contacts.address', add: 'contacts.addAddress', types: ['home', 'work', 'other'], input: '' },
+  urls: { label: 'contacts.website', add: 'contacts.addWebsite', types: [], input: 'type="text" inputmode="url" placeholder="https://"' },
+};
+const ADDR_PARTS: (keyof AddressParts)[] = ['street', 'extra', 'postal', 'city', 'region', 'country'];
+const rowBox = (k: RowKind) => ctDlg.querySelector<HTMLElement>(`[data-rows="${k}"]`)!;
+const rowOrigin = new WeakMap<HTMLElement, Labeled & { parts?: AddressParts }>();
+
+function addCtRow(kind: RowKind, x?: Labeled & { parts?: AddressParts }, focus = false): void {
+  const def = ROW_KINDS[kind];
+  const row = document.createElement('div');
+  row.className = `ct-row${kind === 'addresses' ? ' addr' : ''}`;
+  const now = x?.type ?? def.types[0];
+  // a kind that is not offered here (a mail address marked "mobile") stays selectable
+  const types = def.types.length && !def.types.includes(now) ? [...def.types, now] : def.types;
+  const select = types.length ? `<select data-type aria-label="${esc(t('contacts.kind'))}">${types.map((y) => `<option value="${esc(y)}"${y === now ? ' selected' : ''}>${esc(typeName(y))}</option>`).join('')}</select>` : '';
+  const fields =
+    kind === 'addresses'
+      ? `<div class="ct-addr">${ADDR_PARTS.map((p) => {
+          const label = esc(t(`contacts.addr.${p}`));
+          // the street may have several lines
+          return p === 'street' ? `<textarea data-part="street" rows="1" placeholder="${label}" aria-label="${label}"></textarea>` : `<input data-part="${p}" placeholder="${label}" aria-label="${label}">`;
+        }).join('')}</div>`
+      : `<input data-value ${def.input} aria-label="${esc(t(def.label))}">`;
+  row.innerHTML = `${select}${fields}<button type="button" class="icon-btn sm" data-row-del title="${esc(t('contacts.removeRow'))}" aria-label="${esc(t('contacts.removeRow'))}">×</button>`;
+  if (kind === 'addresses') {
+    const parts = x?.parts ?? { street: x?.value ?? '', extra: '', postal: '', city: '', region: '', country: '' };
+    row.querySelectorAll<HTMLInputElement>('[data-part]').forEach((f) => (f.value = parts[f.dataset.part as keyof AddressParts]));
+    const street = row.querySelector<HTMLTextAreaElement>('textarea')!;
+    street.rows = Math.max(1, street.value.split('\n').length);
+  } else row.querySelector<HTMLInputElement>('[data-value]')!.value = x?.value ?? '';
+  if (x) rowOrigin.set(row, x);
+  rowBox(kind).querySelector('.ct-rows-list')!.append(row);
+  if (focus) row.querySelector<HTMLElement>('input, textarea')?.focus();
+}
+
+function fillCtRows(c: Contact | null): void {
+  for (const kind of Object.keys(ROW_KINDS) as RowKind[]) {
+    const def = ROW_KINDS[kind];
+    rowBox(kind).innerHTML = `<div class="ct-rows-head"><span>${esc(t(def.label))}</span><button type="button" class="link" data-row-add="${kind}">+ ${esc(t(def.add))}</button></div><div class="ct-rows-list"></div>`;
+    const list = c?.[kind] ?? [];
+    list.forEach((x) => addCtRow(kind, x));
+    if (!list.length && (kind === 'emails' || kind === 'phones')) addCtRow(kind);
+  }
+}
+
+function readCtRows(kind: RowKind): LabeledInput[] {
+  return [...rowBox(kind).querySelectorAll<HTMLElement>('.ct-row')].flatMap((row) => {
+    const origin = rowOrigin.get(row);
+    const was = origin && { type: origin.type, value: origin.value };
+    const type = row.querySelector<HTMLSelectElement>('[data-type]')?.value ?? origin?.type ?? 'other';
+    if (kind !== 'addresses') {
+      const value = row.querySelector<HTMLInputElement>('[data-value]')!.value.trim();
+      if (!value) return [];
+      // unchanged apart from spaces around it: exactly the old value
+      if (origin && value === origin.value.trim()) return [{ type, value: origin.value, was }];
+      return [{ type, value: kind === 'urls' ? webUrl(value) : value, was }];
+    }
+    const parts = {} as AddressParts;
+    row.querySelectorAll<HTMLInputElement>('[data-part]').forEach((f) => (parts[f.dataset.part as keyof AddressParts] = f.value.trim()));
+    if (!Object.values(parts).some(Boolean)) return [];
+    const before = origin?.parts ?? { street: origin?.value ?? '', extra: '', postal: '', city: '', region: '', country: '' };
+    const same = !!origin && ADDR_PARTS.every((p) => parts[p] === before[p].replace(/\r\n?/g, '\n').trim());
+    return [{ type, value: origin?.value ?? '', was, ...(same ? {} : { parts }) }];
+  });
+}
+
+ctDlg.addEventListener('click', (e) => {
+  const tgt = e.target as HTMLElement;
+  const add = tgt.closest<HTMLElement>('[data-row-add]')?.dataset.rowAdd as RowKind | undefined;
+  if (add) addCtRow(add, undefined, true);
+  tgt.closest('[data-row-del]')?.closest('.ct-row')?.remove();
+});
+
 function openContactDialog(c: Contact | null): void {
   if (!c && !books.length) {
     setContactsStatus(t('contacts.addAccountFirst'));
@@ -421,10 +510,14 @@ function openContactDialog(c: Contact | null): void {
     ctField('lastName').value = c.lastName;
     ctField('org').value = c.org;
     ctField('title').value = c.title;
-    ctField('emails').value = c.emails.map((m) => m.value).join('\n');
-    ctField('phones').value = c.phones.map((p) => p.value).join('\n');
+    if (/^\d{4}-/.test(c.birthday)) ctField('birthday').value = c.birthday;
     ctField('note').value = c.note;
   }
+  fillCtRows(c);
+  // a birthday without a year does not fit the date field: shown below, kept unless a date is entered
+  const noYear = !!c?.birthday && !ctField('birthday').value;
+  el('#ct-bday-hint').hidden = !noYear;
+  el('#ct-bday-hint').textContent = noYear ? t('contacts.noYear', { date: birthdayText(c.birthday) }) : '';
   ctPhoto = undefined;
   showCtPhoto(c?.photo ?? null);
   el<HTMLButtonElement>('#btn-contact-delete').hidden = !c;
@@ -527,7 +620,9 @@ el('#btn-contact-cancel').addEventListener('click', () => ctDlg.close());
 
 ctForm.addEventListener('submit', async (e) => {
   e.preventDefault();
-  const lines = (n: string) => ctField(n).value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+  const emails = readCtRows('emails');
+  const bday = ctField('birthday').value;
+  const bdayWas = editingContact?.birthday ?? '';
   const btn = el<HTMLButtonElement>('#btn-contact-save');
   savingBtn(btn, true);
   el('#contact-error').textContent = '';
@@ -542,8 +637,12 @@ ctForm.addEventListener('submit', async (e) => {
       lastName: ctField('lastName').value,
       org: ctField('org').value,
       title: ctField('title').value,
-      emails: lines('emails'),
-      phones: lines('phones'),
+      emails,
+      phones: readCtRows('phones'),
+      // missing in the cache of an older version: not shown, so nothing to change
+      addresses: editingContact && !editingContact.addresses ? undefined : readCtRows('addresses'),
+      urls: editingContact && !editingContact.urls ? undefined : readCtRows('urls'),
+      birthday: bday === bdayWas || (!bday && !/^\d{4}-/.test(bdayWas)) ? undefined : bday,
       note: ctField('note').value,
       photo: ctPhoto,
     });
@@ -552,7 +651,7 @@ ctForm.addEventListener('submit', async (e) => {
     if (moved) selectedContact = ''; // it has a new address there
     await loadContacts();
     if (moved) setContactsStatus(t('contacts.moved', { book: ctBook().selectedOptions[0]?.textContent ?? '' }));
-    if (ctPhoto !== undefined) refreshAvatars([...lines('emails'), ...(editingContact?.emails.map((m) => m.value) ?? [])]);
+    if (ctPhoto !== undefined) refreshAvatars([...emails.map((m) => m.value), ...(editingContact?.emails.map((m) => m.value) ?? [])]);
   } catch (err) {
     el('#contact-error').textContent = errMsg(err);
   } finally {
@@ -662,7 +761,7 @@ readerCreateContact = async (name: string, email: string) => {
   const parts = name.replace(/^"|"$/g, '').trim().split(/\s+/);
   ctField('firstName').value = parts.length > 1 ? parts.slice(0, -1).join(' ') : parts[0] || '';
   ctField('lastName').value = parts.length > 1 ? parts[parts.length - 1] : '';
-  ctField('emails').value = email;
+  rowBox('emails').querySelector<HTMLInputElement>('[data-value]')!.value = email;
   const domain = email.split('@')[1] ?? '';
   if (domain && !/gmail|gmx|bluewin|outlook|hotmail|yahoo|icloud|me\.com|sunrise|hispeed|proton/i.test(domain)) {
     ctField('org').placeholder = domain.split('.').slice(-2, -1)[0] ?? '';

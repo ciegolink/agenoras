@@ -68,11 +68,14 @@ export function hasRemoteImages(html: string | null): boolean {
 
 const decodeEntities = (u: string) => u.replace(/&amp;/g, '&');
 
-export async function inlineRemoteImages(html: string): Promise<string> {
+// imgOnly: leave CSS backgrounds alone (mail programs don't show embedded ones)
+export async function inlineRemoteImages(html: string, imgOnly = false): Promise<string> {
   const urls = new Set<string>();
   for (const m of html.matchAll(IMG_SRC)) urls.add(m[3]);
-  for (const m of html.matchAll(CSS_URL)) urls.add(m[2]);
-  for (const m of html.matchAll(BG_ATTR)) urls.add(m[3]);
+  if (!imgOnly) {
+    for (const m of html.matchAll(CSS_URL)) urls.add(m[2]);
+    for (const m of html.matchAll(BG_ATTR)) urls.add(m[3]);
+  }
   const list = [...urls].slice(0, 80);
   const map = new Map<string, string>();
   let total = 0;
@@ -89,6 +92,7 @@ export async function inlineRemoteImages(html: string): Promise<string> {
       }),
     );
   }
+  if (imgOnly) return html.replace(IMG_SRC, (all, pre, q, u) => (map.has(u) ? `${pre}${q}${map.get(u)}${q}` : all));
   return html
     .replace(/\ssrcset\s*=\s*(["']).*?\1/gi, '') // srcset would otherwise try to load directly
     .replace(IMG_SRC, (all, pre, q, u) => (map.has(u) ? `${pre}${q}${map.get(u)}${q}` : all))
@@ -97,11 +101,12 @@ export async function inlineRemoteImages(html: string): Promise<string> {
 }
 
 // Signature from an HTML file: embed local and external images (sent as inline attachments)
-export async function loadSignatureFile(file: string): Promise<string> {
+// whole: a layout keeps its <head> with the styles
+export async function loadSignatureFile(file: string, whole = false): Promise<string> {
   const stat = await fs.promises.stat(file);
   if (stat.size > 2 * 1024 * 1024) throw new Error('HTML > 2 MB');
   let html = await fs.promises.readFile(file, 'utf8');
-  const body = /<body[^>]*>([\s\S]*)<\/body>/i.exec(html);
+  const body = whole ? null : /<body[^>]*>([\s\S]*)<\/body>/i.exec(html);
   if (body) html = body[1];
   const dir = path.dirname(file);
   const LOCAL = /(<img\b[^>]*?\bsrc\s*=\s*)(["'])([^"']+)\2/gi;
@@ -123,7 +128,7 @@ export async function loadSignatureFile(file: string): Promise<string> {
   }
   await Promise.all(jobs);
   html = html.replace(LOCAL, (all, pre, q, src) => (local.has(src) ? `${pre}${q}${local.get(src)}${q}` : all));
-  return inlineRemoteImages(html);
+  return inlineRemoteImages(html, whole);
 }
 
 // Sender icons: contact photo → website favicon → (renderer: initials)

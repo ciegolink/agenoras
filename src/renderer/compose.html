@@ -77,6 +77,7 @@
       <button type="button" id="btn-ai-write" data-i18n-aria="ai.write" data-i18n-title="ai.writeTip" hidden><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg></button>
       <button type="button" id="btn-ai-proof" data-i18n-aria="ai.proofread" data-i18n-title="ai.proofread" hidden><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 16 7.5 6 11 16M5.2 12.5h4.6"/><path d="m13 15 3 3 6-7"/></svg></button>
       <button type="button" id="btn-ai-translate" data-i18n-aria="tr.translate" data-i18n-title="tr.composeTip" hidden><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h8M8 3v2M5.5 5c.7 2.8 2.7 5 5.5 6.2M10.5 5c-.8 3.4-3 6-6.5 7.5"/><path d="m12 21 4.5-10 4.5 10M13.6 17.5h5.8"/></svg></button>
+      <button type="button" id="btn-html" aria-pressed="false" data-i18n-aria="ed.html" data-i18n-title="ed.htmlTip"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 8-4 4 4 4"/><path d="m16 8 4 4-4 4"/><path d="m13.5 5-3 14"/></svg></button>
       <span class="tspacer"></span>
       <button type="button" id="btn-tpl" aria-haspopup="menu" data-i18n-aria="compose.template" data-i18n-title="compose.templateTip"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg></button>
       <button type="button" id="btn-prio" aria-haspopup="menu" data-i18n-aria="compose.priority" data-i18n-title="compose.priority"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V4"/><path d="M5 4h12l-2 4 2 4H5"/></svg></button>
@@ -115,7 +116,23 @@
         <button type="button" class="btn primary sm" id="btn-ai-proof-apply" data-i18n="ai.proofApply"></button>
       </div>
     </div>
+    <div class="layout-bar" id="layout-bar" hidden>
+      <span id="layout-text"></span>
+      <button type="button" class="link" id="btn-layout-preview" data-i18n="ed.htmlPreview"></button>
+      <button type="button" class="link" id="btn-layout-toggle"></button>
+    </div>
     <div class="editor" id="editor" contenteditable="true" role="textbox" aria-multiline="true" data-i18n-aria="compose.message" spellcheck="true"></div>
+    <div class="html-mode" id="html-mode" hidden>
+      <div class="code-ed">
+        <pre class="code-gutter" id="code-gutter" aria-hidden="true"></pre>
+        <div class="code-area">
+          <pre class="code-hl" id="code-hl" aria-hidden="true"></pre>
+          <textarea id="html-code" spellcheck="false" autocomplete="off" autocapitalize="off" wrap="off" data-i18n-aria="ed.htmlCode" data-i18n-ph="ed.htmlPh"></textarea>
+        </div>
+      </div>
+      <div class="html-split" id="html-split" role="separator" aria-orientation="vertical" tabindex="0" data-i18n-title="layout.resize"></div>
+      <iframe id="html-preview" sandbox="allow-same-origin" data-i18n-title="ed.htmlPreview"></iframe>
+    </div>
   </div>
 
   <div class="save-tpl-row" id="save-tpl-row" hidden>
@@ -136,16 +153,34 @@
     <button type="button" class="btn ghost" id="btn-discard" data-i18n="compose.discard"></button>
     <div class="split">
       <button type="submit" class="btn primary" id="btn-send" data-i18n="compose.send"></button>
-      <button type="button" class="btn primary split-arrow" id="btn-send-menu" data-i18n-aria="compose.sendMode" data-i18n-title="compose.sendMode" disabled>
+      <button type="button" class="btn primary split-arrow" id="btn-send-menu" data-i18n-aria="compose.sendMode" data-i18n-title="compose.sendMode">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
       </button>
       <div class="split-menu" id="send-menu" role="menu" hidden>
         <button type="button" role="menuitem" data-mode="all"><b data-i18n="compose.sendAll"></b><small data-i18n="compose.sendAllHint"></small></button>
         <button type="button" role="menuitem" data-mode="each"><b id="send-each-label"></b><small data-i18n="compose.sendEachHint"></small></button>
+        <div class="later">
+          <div class="later-head" data-i18n="later.title"></div>
+          <label class="check" id="later-each-row"><input type="checkbox" id="later-each"> <span data-i18n="compose.sendEach"></span></label>
+          <div class="later-own">
+            <input type="datetime-local" id="later-at" data-i18n-aria="later.pick" data-i18n-title="later.pick">
+            <button type="button" class="btn primary sm" id="later-ok" data-i18n="later.ok"></button>
+          </div>
+          <small data-i18n="later.hint"></small>
+          <p class="error" id="later-error"></p>
+        </div>
       </div>
     </div>
   </footer>
 </form>
+
+<dialog id="dlg-layout-preview" class="layout-dlg">
+  <div class="dlg-head">
+    <h2 data-i18n="ed.htmlPreview"></h2>
+    <button type="button" class="btn ghost sm" id="btn-layout-close" data-i18n="btn.close"></button>
+  </div>
+  <iframe id="layout-frame" sandbox="allow-same-origin" data-i18n-title="ed.htmlPreview"></iframe>
+</dialog>
 
 <div class="drop-overlay" aria-hidden="true">
   <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m21 12-8.5 8.5a5 5 0 0 1-7-7L14 5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4L15.5 8"/></svg>
@@ -153,6 +188,7 @@
 </div>
 
 <script src="../../dist/renderer/common.js"></script>
+<script src="../../dist/renderer/codeedit.js"></script>
 <script src="../../dist/renderer/compose.js"></script>
 <script src="../../dist/renderer/compose-ai.js"></script>
 </body>

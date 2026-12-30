@@ -256,7 +256,7 @@ The bar above the list filters the current folder:
 
 - **All** or only **Unread** emails
 - the paper clip: emails with an attachment; the star: **Important** (starred) emails
-- **Filter …** narrows the list instantly by sender, recipient and subject. It only looks at the emails already loaded in this folder and doesn't search the message text. If nothing matches, click **Search everywhere for "…"** to run the full [search](#search); when there are matches, the link below the list does the same. **Esc** clears the field.
+- **Filter …** narrows the list instantly by sender, recipient and subject. A moment later it also searches the whole folder, including the message text and older emails that aren't loaded yet: first the offline copy, then the server ("Searching the whole folder …" shows while it runs). In *All inboxes* or a group it searches their inboxes. If nothing matches, click **Search everywhere for "…"** to run the full [search](#search); when there are matches, the link below the list does the same. **Esc** clears the field.
 
 Contacts, tasks and feeds have the same filter bar. To search all folders, accounts, appointments, contacts, tasks and feeds, use the [search in the title bar](#search).
 
@@ -305,6 +305,8 @@ Choose the sender address under **From**. When you reply, Agenoras automatically
 The editor works like a word processor: paragraph styles, **bold** (Ctrl+B), *italic* (Ctrl+I), underline (Ctrl+U), strikethrough, text color, lists, links (Ctrl+K) and **Clear formatting** (Ctrl+\\): it turns the selected text back into plain paragraphs, without bold, colours, headings, lists or quotes. In a list, **Tab** makes an item a sub-item and **Shift+Tab** moves it back. Text you paste from other programs is cleaned up automatically.
 
 **Images** can be inserted with the image button or by dragging them onto the text (max. 5 MB each).
+
+**HTML code** (for example a newsletter): click the **</>** button in the toolbar. The editor turns into a code editor with a live preview next to it; write or paste your HTML there, a whole document (`<!DOCTYPE html>` …) or just a part. The code is coloured (tags, attributes, values, CSS, comments, placeholders) and has line numbers; **Enter** keeps the indentation, **Tab** / **Shift+Tab** indent or outdent the selected lines, and typing `>` after an opening tag adds its closing tag. Drag the divider between code and preview to change their widths (double-click resets it). It is sent exactly as written, with its styles, tables and external images, which the normal editor would clean away. Scripts, forms and frames are removed, since mail programs block them anyway. Placeholders like {{FirstName}} work in the code too. If you paste a whole HTML document as text into the normal editor, Agenoras switches to HTML mode by itself. Clicking **</>** again goes back to the normal editor; what it can't show is lost, so it asks first.
 
 ### Attachments
 
@@ -359,6 +361,10 @@ Click **Send →** or press **Ctrl+Shift+S**. If an undo delay is set (Settings 
 After that the compose window closes right away and the email goes to the **Outbox**, which appears in the sidebar below *All inboxes* while something is in it. It is sent from there in the background, for all accounts; with "individually to each" you see how many are out already. Once the server has the email, it leaves the outbox and you hear the sent sound.
 
 If sending fails (e.g. no connection, server refuses), the email stays in the outbox with the reason, also after a restart. When the internet connection comes back, Agenoras sends failed emails once more by itself. You can also **Send again**, **Edit** it (it opens in a compose window again, with text, recipients and attachments) or **Discard** it. If you quit Agenoras while an email is still being sent, it asks first; the email stays in the outbox either way.
+
+**Send later**: click the arrow next to **Send →**, choose a date and time and click **Schedule**. With several recipients you can also tick **Send individually** there. The email waits in the **Outbox**, where you see when it goes out and can **Send now**, **Edit** or **Discard** it. Editing takes it out of the outbox: schedule or send it again afterwards.
+
+Agenoras sends the email itself, so it must be running at that time (in the tray is enough). If it was closed or the computer was asleep, the email goes out once Agenoras is running again; without internet it waits for the connection. Attached files are read when the email is sent, so leave them where they are. Emails of a locked private account go out after you unlock it.
 
 If you close the compose window without sending, Agenoras asks whether you want to discard the draft.
 
@@ -425,11 +431,11 @@ If no task list appears, your CalDAV server needs a calendar that supports tasks
 
 The contacts view lists all address books from your CardDAV accounts and local address books. The **Filter …** field above the list narrows it by name, company, email, phone or address.
 
-- **New contact**: first and last name, company, job title, emails and phone numbers (one per line), birthday, note and address book.
+- **New contact**: first and last name, company, job title, address book, emails, phone numbers, addresses, websites, birthday and note. Click **+ Add …** for another email, phone number, address or website, choose its kind (home, work, mobile, fax, other) and remove it with **×**. Details that Agenoras doesn't show, such as middle names or nicknames from your phone, are kept when you save.
 - **Photo**: drop an image onto the photo area or click it. It is cropped to a square automatically. Contact photos are also shown next to emails from that person.
 - **Write email** starts a new email to the contact. **Recent emails** shows your latest correspondence.
-- **Copy a field**: move the mouse over an email address, phone number, address, birthday or note and click the copy button in its corner.
-- **Addresses** from your address book (e.g. synced from your phone or server) are shown with their kind (work, home). The map button opens the address in OpenStreetMap – in your browser or the browser column, as set under **Open links**. Addresses can't be edited in Agenoras yet; they stay unchanged when you edit the contact.
+- **Copy a field**: move the mouse over an email address, phone number, address, website, birthday or note and click the copy button in its corner.
+- **Addresses** from your address book (e.g. synced from your phone or server) are shown with their kind (work, home). The map button opens the address in OpenStreetMap – in your browser or the browser column, as set under **Open links**.
 - **Move to another address book**: open the contact, click **Edit** and choose a different **Address book**. Agenoras creates the contact there with all its details and removes it from the old one, also between a server and a local address book.
 - To create a contact from an email, click the sender's name and choose **Add as contact**; while writing, right-click a recipient.
 
@@ -503,11 +509,18 @@ Apart from that, **About Agenoras** in the gear menu shows your version, **Look 
 
 Add, edit and remove email, CalDAV and CardDAV accounts and RSS feeds (see [First start](#2-first-start-adding-accounts)). Under **Edit** you can also change an account's colour and make it private with a PIN.
 
-**Available offline** (IMAP accounts, under **Edit**): by default Agenoras stores only the newest emails of each folder and the ones you opened. Choose **Last 30 days**, **Last 90 days**, **Last year**, **Last 5 years** or **All emails** to keep every email of that period on your computer, with its text and a full-text index (subject, people, text and the names of attachments). Agenoras first loads the headers of all folders, so searching by sender and subject works offline right away, then the texts, newest first. Attachments are loaded only when you open them; of very large emails only the first 512 KB are stored. While it downloads, a line at the bottom of the sidebar shows the folder and how far it is. In the account dialog you see how many emails are stored and how much space they take; **Sync now** starts a run at once (otherwise every 30 minutes). As a guide: 100'000 emails take about 2–3 GB including the index, and a search in them takes well under a second. Searching such an account stays local; with **All emails**, once everything is stored, the server is no longer asked at all, with a shorter period only when you click **Also search on the server**. Going back to **Newest emails only** deletes the account's offline copy and gives the disk space back (the status line says how much); removing an account with an offline copy or a POP3 account does the same. Private accounts are not included. POP3 accounts keep all their emails locally anyway; there you choose instead whether to **Leave a copy on the server**.
+**Available offline** (IMAP accounts, under **Edit**): by default Agenoras stores only the newest emails of each folder and the ones you opened. Choose **Last 30 days**, **Last 90 days**, **Last year**, **Last 5 years** or **All emails** to keep every email of that period on your computer, with its text and a full-text index (subject, people, text and the names of attachments). Agenoras first loads the headers of all folders, so searching by sender and subject works offline right away, then the texts, newest first. Attachments are loaded only when you open them; of very large emails only the first 512 KB are stored. While it downloads, a line at the bottom of the sidebar shows the folder and how far it is. In the account dialog you see how many emails are stored and how much space they take; **Sync now** starts a run at once (otherwise every 30 minutes). If a run fails, e.g. without internet, it is repeated by itself as soon as the connection is back. As a guide: 100'000 emails take about 2–3 GB including the index, and a search in them takes well under a second. Searching such an account stays local; with **All emails**, once everything is stored, the server is no longer asked at all, with a shorter period only when you click **Also search on the server**. Going back to **Newest emails only** deletes the account's offline copy and gives the disk space back (the status line says how much); removing an account with an offline copy or a POP3 account does the same. Private accounts are not included. POP3 accounts keep all their emails locally anyway; there you choose instead whether to **Leave a copy on the server**.
 
 ### Senders & signatures
 
 For each account you can set the sender name, add **aliases** (other addresses you send from) and give each address its own **signature**, as plain text or HTML. Click **Load HTML file …** to import a ready-made HTML signature; images in it are embedded and sent along.
+
+**Layout for replies**: open a sender and click **Add layout …** to give its replies a uniform look, for example with your company's logo, colours and footer. Paste your own HTML (or load a file, or start from the example) and put `{{Content}}` (or `%content%`) where your text should go; the preview shows the result. A whole document with its own styles works too. When you reply from this address, you write as usual in the normal editor, and Agenoras places your text in the layout when sending. The quoted email goes below it.
+
+- `{{Signature}}` puts your signature at that place; without it, the signature stays below your text. Placeholders like `{{FirstName}}` work as well and use the first recipient under **To**.
+- A line above the text tells you that the layout is used. There you can open a **Preview** or send this one email **Without layout**.
+- Tick **Also use for new emails** if you want it for every email you write. Forwarded emails don't get it unless you click **Use layout**. In HTML mode your own code is sent without the layout.
+- Images from the internet are embedded when you save, so recipients see them right away.
 
 With many senders the list stays compact: only one signature is open for editing at a time, each account can be collapsed, and from five senders on a search field finds a sender or signature quickly.
 

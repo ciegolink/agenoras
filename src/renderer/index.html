@@ -407,27 +407,37 @@
 <dialog id="dlg-contact">
   <form id="form-contact">
     <h2 id="contact-title"></h2>
-    <div class="ct-photo-row">
-      <button type="button" class="c-avatar ct-photo" id="ct-photo" data-i18n-title="contacts.photoPick"></button>
-      <div class="ct-photo-actions">
-        <button type="button" class="btn ghost sm" id="ct-photo-pick" data-i18n="contacts.photoPick"></button>
-        <button type="button" class="link" id="ct-photo-remove" data-i18n="contacts.photoRemove"></button>
-        <small data-i18n="contacts.photoHint"></small>
+    <div class="dlg-cols">
+      <div class="dlg-col">
+        <div class="ct-photo-row">
+          <button type="button" class="c-avatar ct-photo" id="ct-photo" data-i18n-title="contacts.photoPick"></button>
+          <div class="ct-photo-actions">
+            <button type="button" class="btn ghost sm" id="ct-photo-pick" data-i18n="contacts.photoPick"></button>
+            <button type="button" class="link" id="ct-photo-remove" data-i18n="contacts.photoRemove"></button>
+            <small data-i18n="contacts.photoHint"></small>
+          </div>
+          <input type="file" id="ct-photo-file" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+        </div>
+        <div class="row">
+          <label class="grow"><span data-i18n="contacts.firstName"></span><input name="firstName"></label>
+          <label class="grow"><span data-i18n="contacts.lastName"></span><input name="lastName"></label>
+        </div>
+        <div class="row">
+          <label class="grow"><span data-i18n="contacts.company"></span><input name="org"></label>
+          <label class="grow"><span data-i18n="contacts.jobTitle"></span><input name="title"></label>
+        </div>
+        <label><span data-i18n="contacts.book"></span><select name="book"></select></label>
+        <label><span data-i18n="contacts.birthday"></span><input name="birthday" type="date" min="1850-01-01" max="2999-12-31"></label>
+        <p class="hint" id="ct-bday-hint" hidden></p>
+        <label class="dlg-note"><span data-i18n="field.note"></span><textarea name="note" rows="3"></textarea></label>
       </div>
-      <input type="file" id="ct-photo-file" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+      <div class="dlg-col">
+        <div class="ct-rows" data-rows="emails"></div>
+        <div class="ct-rows" data-rows="phones"></div>
+        <div class="ct-rows" data-rows="addresses"></div>
+        <div class="ct-rows" data-rows="urls"></div>
+      </div>
     </div>
-    <div class="row">
-      <label class="grow"><span data-i18n="contacts.firstName"></span><input name="firstName"></label>
-      <label class="grow"><span data-i18n="contacts.lastName"></span><input name="lastName"></label>
-    </div>
-    <div class="row">
-      <label class="grow"><span data-i18n="contacts.company"></span><input name="org"></label>
-      <label class="grow"><span data-i18n="contacts.jobTitle"></span><input name="title"></label>
-    </div>
-    <label><span data-i18n="contacts.book"></span><select name="book"></select></label>
-    <label><span data-i18n="contacts.emailsField"></span><textarea name="emails" rows="2"></textarea></label>
-    <label><span data-i18n="contacts.phonesField"></span><textarea name="phones" rows="2"></textarea></label>
-    <label><span data-i18n="field.note"></span><textarea name="note" rows="3"></textarea></label>
     <p class="error" id="contact-error"></p>
     <div class="actions">
       <button type="button" class="btn ghost danger" id="btn-contact-delete" data-i18n="btn.delete"></button>
@@ -475,6 +485,37 @@
       <button type="submit" class="btn primary" data-i18n="privacy.unlockBtn"></button>
     </div>
   </form>
+</dialog>
+
+<dialog id="dlg-layout" class="layout-dlg">
+  <div class="dlg-head">
+    <h2 data-i18n="layout.title"></h2>
+    <span class="hint" id="layout-who"></span>
+  </div>
+  <p class="hint" id="layout-hint"></p>
+  <div class="layout-tools">
+    <button type="button" class="btn ghost sm" id="btn-layout-file" data-i18n="settings.sigLoadFile"></button>
+    <button type="button" class="btn ghost sm" id="btn-layout-example" data-i18n="layout.example"></button>
+    <span class="layout-ph" id="layout-ph"></span>
+  </div>
+  <div class="html-mode">
+    <div class="code-ed">
+      <pre class="code-gutter" id="layout-gutter" aria-hidden="true"></pre>
+      <div class="code-area">
+        <pre class="code-hl" id="layout-hl" aria-hidden="true"></pre>
+        <textarea id="layout-code" spellcheck="false" autocomplete="off" autocapitalize="off" wrap="off" data-i18n-aria="layout.title" data-i18n-ph="layout.codePh"></textarea>
+      </div>
+    </div>
+    <div class="html-split fixed"></div>
+    <iframe id="layout-preview" sandbox="allow-same-origin" data-i18n-title="ed.htmlPreview"></iframe>
+  </div>
+  <label class="check"><input type="checkbox" id="layout-new"> <span data-i18n="layout.alsoNew"></span></label>
+  <p class="error" id="layout-error"></p>
+  <div class="actions">
+    <button type="button" class="btn ghost danger" id="btn-layout-remove" data-i18n="layout.remove"></button>
+    <button type="button" class="btn ghost" id="btn-layout-cancel" data-i18n="btn.cancel"></button>
+    <button type="button" class="btn primary" id="btn-layout-save" data-i18n="btn.save"></button>
+  </div>
 </dialog>
 
 <dialog id="dlg-label" class="label-dlg">
@@ -592,49 +633,55 @@
       <h2 id="event-title"></h2>
       <button type="button" class="icon-btn sm" id="btn-event-print" data-i18n-aria="print.button" data-i18n-title="print.buttonTip"></button>
     </div>
-    <label><span data-i18n="cal.eventTitle"></span><input name="title" required></label>
-    <label><span data-i18n="cal.calendar"></span><select name="calendar"></select></label>
-    <label class="check"><input name="allDay" type="checkbox"> <span data-i18n="cal.allDay"></span></label>
-    <div class="row">
-      <label class="grow"><span data-i18n="cal.start"></span><input name="start" type="datetime-local" required></label>
-      <label class="grow"><span data-i18n="cal.end"></span><input name="end" type="datetime-local" required></label>
-    </div>
-    <fieldset class="rec">
-      <div class="row">
-        <label class="grow"><span data-i18n="rec.repeat"></span>
-          <select name="repeat">
-            <option value="" data-i18n="rec.never"></option>
-            <option value="DAILY" data-i18n="rec.daily"></option>
-            <option value="WEEKDAYS" data-i18n="rec.weekdays"></option>
-            <option value="WEEKLY" data-i18n="rec.weekly"></option>
-            <option value="MONTHLY" data-i18n="rec.monthly"></option>
-            <option value="YEARLY" data-i18n="rec.yearly"></option>
-            <option value="CUSTOM" data-i18n="rec.custom"></option>
-          </select>
-        </label>
-        <label class="port rec-more"><span data-i18n="rec.every"></span><input name="interval" type="number" min="1" max="99" value="1"></label>
+    <div class="dlg-cols">
+      <div class="dlg-col">
+        <label><span data-i18n="cal.eventTitle"></span><input name="title" required></label>
+        <label><span data-i18n="cal.calendar"></span><select name="calendar"></select></label>
+        <label class="check"><input name="allDay" type="checkbox"> <span data-i18n="cal.allDay"></span></label>
+        <div class="row">
+          <label class="grow"><span data-i18n="cal.start"></span><input name="start" type="datetime-local" required></label>
+          <label class="grow"><span data-i18n="cal.end"></span><input name="end" type="datetime-local" required></label>
+        </div>
+        <fieldset class="rec">
+          <div class="row">
+            <label class="grow"><span data-i18n="rec.repeat"></span>
+              <select name="repeat">
+                <option value="" data-i18n="rec.never"></option>
+                <option value="DAILY" data-i18n="rec.daily"></option>
+                <option value="WEEKDAYS" data-i18n="rec.weekdays"></option>
+                <option value="WEEKLY" data-i18n="rec.weekly"></option>
+                <option value="MONTHLY" data-i18n="rec.monthly"></option>
+                <option value="YEARLY" data-i18n="rec.yearly"></option>
+                <option value="CUSTOM" data-i18n="rec.custom"></option>
+              </select>
+            </label>
+            <label class="port rec-more"><span data-i18n="rec.every"></span><input name="interval" type="number" min="1" max="99" value="1"></label>
+          </div>
+          <div class="rec-days rec-more" id="rec-days"></div>
+          <div class="row rec-more">
+            <label class="grow"><span data-i18n="rec.ends"></span>
+              <select name="repeatEnd">
+                <option value="never" data-i18n="rec.endNever"></option>
+                <option value="until" data-i18n="rec.endUntil"></option>
+                <option value="count" data-i18n="rec.endCount"></option>
+              </select>
+            </label>
+            <label class="grow" id="rec-until"><span data-i18n="rec.untilDate"></span><input name="until" type="date"></label>
+            <label class="port" id="rec-count"><span data-i18n="rec.times"></span><input name="count" type="number" min="1" max="999" value="10"></label>
+          </div>
+        </fieldset>
       </div>
-      <div class="rec-days rec-more" id="rec-days"></div>
-      <div class="row rec-more">
-        <label class="grow"><span data-i18n="rec.ends"></span>
-          <select name="repeatEnd">
-            <option value="never" data-i18n="rec.endNever"></option>
-            <option value="until" data-i18n="rec.endUntil"></option>
-            <option value="count" data-i18n="rec.endCount"></option>
-          </select>
-        </label>
-        <label class="grow" id="rec-until"><span data-i18n="rec.untilDate"></span><input name="until" type="date"></label>
-        <label class="port" id="rec-count"><span data-i18n="rec.times"></span><input name="count" type="number" min="1" max="999" value="10"></label>
+      <div class="dlg-col">
+        <label><span data-i18n="cal.location"></span><input name="location"></label>
+        <label><span data-i18n="invite.attendees"></span><input name="attendees" autocomplete="off" data-i18n-ph="invite.attendeesPh"></label>
+        <div class="att-status" id="att-status"></div>
+        <div class="row invite-row" id="invite-row" hidden>
+          <label class="grow"><span data-i18n="invite.sendAs"></span><select name="inviteAs"></select></label>
+          <label class="check inv-check"><input type="checkbox" name="sendInvites"> <span data-i18n="invite.sendInvites"></span></label>
+        </div>
+        <label class="dlg-note"><span data-i18n="field.note"></span><textarea name="description" rows="3"></textarea></label>
       </div>
-    </fieldset>
-    <label><span data-i18n="cal.location"></span><input name="location"></label>
-    <label><span data-i18n="invite.attendees"></span><input name="attendees" autocomplete="off" data-i18n-ph="invite.attendeesPh"></label>
-    <div class="att-status" id="att-status"></div>
-    <div class="row invite-row" id="invite-row" hidden>
-      <label class="grow"><span data-i18n="invite.sendAs"></span><select name="inviteAs"></select></label>
-      <label class="check inv-check"><input type="checkbox" name="sendInvites"> <span data-i18n="invite.sendInvites"></span></label>
     </div>
-    <label><span data-i18n="field.note"></span><textarea name="description" rows="3"></textarea></label>
     <p class="hint" id="event-hint"></p>
     <p class="error" id="event-error"></p>
     <div class="actions">
@@ -661,6 +708,7 @@
 <script src="../../dist/renderer/webbar.js"></script>
 <script src="../../dist/renderer/labels.js"></script>
 <script src="../../dist/renderer/agenda.js"></script>
+<script src="../../dist/renderer/codeedit.js"></script>
 <script src="../../dist/renderer/settings.js"></script>
 </body>
 </html>

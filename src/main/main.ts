@@ -4,6 +4,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, No
 import path from 'node:path';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
+import dns from 'node:dns';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { clearLog, flushLog, getLog, log, logState, markLogSeen, resolved, setOnLogChange } from './log';
@@ -60,6 +61,7 @@ import {
   inboxUnseen,
   fetchOlder,
   setOnNewMail,
+  setOnConnected,
   setOnReconnect,
   startAccount,
   testConnection,
@@ -68,8 +70,8 @@ import {
   reconnectAll,
 } from './imap';
 import { OutgoingMail, sendMail, testSmtp } from './smtp';
-import { addOutbox, outboxBusy, outboxItem, outboxList, removeOutbox, updateOutbox } from './outbox';
-import { offlineComplete, offlineCovers, offlineProgress, onOfflineCleared, onOfflineProgress, restartOffline, setOfflineBusy } from './offline';
+import { addOutbox, dueOutbox, outboxBusy, outboxItem, outboxList, removeOutbox, updateOutbox } from './outbox';
+import { offlineComplete, offlineCovers, offlineProgress, onOfflineCleared, offlineReconnected, onOfflineProgress, restartOffline, setOfflineBusy } from './offline';
 import { applyImport, buildExport, readExport, summarize } from './transfer';
 import { parseDateQuery } from './datequery';
 import { canAutostart, getAutostart, setAutostart, startedHidden } from './autostart';
@@ -557,6 +559,15 @@ ipcMain.handle('compose:focusPopup', () => {
   last?.focus();
 });
 
+// HTML mode of the compose window: the preview gets external images as data: (its CSP only allows those)
+let lastPreview = { html: '', out: '' };
+ipcMain.handle('compose:previewHtml', async (_e, html: string) => {
+  const s = String(html ?? '');
+  if (s.length > 5 * 1024 * 1024 || !hasRemoteImages(s)) return s;
+  if (lastPreview.html !== s) lastPreview = { html: s, out: await inlineRemoteImages(s) };
+  return lastPreview.out;
+});
+
 function openComposeWindow(opts: unknown): void {
   const parentBounds = win?.getBounds();
   // Popup: belongs to the main window (stays above it, no own taskbar entry), centred over it
@@ -928,6 +939,7 @@ async function forgetPrivate(id: string): Promise<void> {
 
 const privacyChanged = () => {
   for (const w of BrowserWindow.getAllWindows()) w.webContents.send('privacy:changed', privacyState());
+  sendOutbox();
 };
 
 async function lockPrivate(ids?: string[]): Promise<void> {
@@ -1261,7 +1273,7 @@ ipcMain.handle('mail:seen', async (_e, accountId: string, folder: string, uids: 
 // Instant hits from the local cache (before the server search answers)
 // Practically all hits; the list shows them in steps while scrolling
 const SEARCH_MAX = 20000;
-ipcMain.handle('mail:search:cached', (_e, accountId: string | null, folder: string | null, query: string) => {
+ipcMain.handle('mail:search:cached', (_e, accountId: string | string[] | null, folder: string | null, query: string) => {
   const q = String(query ?? '').trim();
   if (q.length < 2) return [];
   return searchCachedMail<MailSummary>(accountsFor(accountId).map((a) => a.id), folder || null, q, SEARCH_MAX, parseDateQuery(q));
@@ -1274,7 +1286,7 @@ let searchGen = 0;
 const SEARCH_ORDER = ['', '\\Sent', '\\Archive', '\\Drafts', '\\Junk', '\\Trash'];
 const searchRank = (f: FolderInfo) => (f.path === 'INBOX' ? -1 : SEARCH_ORDER.indexOf(f.specialUse) === -1 ? 0 : SEARCH_ORDER.indexOf(f.specialUse));
 
-ipcMain.handle('mail:search', async (_e, accountId: string | null, folder: string | null, query: string, onServer = false) => {
+ipcMain.handle('mail:search', async (_e, accountId: string | string[] | null, folder: string | null, query: string, onServer = false) => {
   const q = String(query ?? '').trim();
   const gen = ++searchGen;
   if (q.length < 2) return { mails: [], errors: [] };
@@ -1533,7 +1545,10 @@ ipcMain.handle('mail:attachment:open', async (_e, accountId: string, folder: str
 
 // Outbox: after the undo delay the compose window closes and the mail is sent here in the background.
 // It stays in the outbox until the server has it; failed ones wait there to be sent again, edited or discarded.
-const sendOutbox = () => win?.webContents.send('outbox:changed', outboxList());
+// Mails of a locked private account stay hidden until it is unlocked.
+const accountLocked = (id: string) => !getAccount(id) && listAllAccounts().some((a) => a.id === id);
+const visibleOutbox = () => outboxList().filter((x) => !accountLocked(x.accountId));
+const sendOutbox = () => win?.webContents.send('outbox:changed', visibleOutbox());
 
 function rememberRecipients(mail: OutgoingMail): void {
   const parse = (l: string[] = []) => l.map((x) => /^"?([^"<]*)"?\s*<([^>]+)>$/.exec(x.trim())).map((m, i) => (m ? { name: m[1].trim(), address: m[2] } : { name: '', address: l[i].trim() }));
@@ -1567,7 +1582,8 @@ async function sendOutboxItem(id: string): Promise<void> {
     updateOutbox(id, { status: 'failed', error: t('err.senderNotFound') });
     return sendOutbox();
   }
-  updateOutbox(id, { status: 'sending', error: '', done: 0 });
+  const wasScheduled = item.status === 'scheduled';
+  updateOutbox(id, { status: 'sending', error: '', done: 0, sendAt: undefined });
   sendOutbox();
   try {
     const res = await sendMail(withAlias(identity, item.mail.fromAlias), acc, item.mail, (done, total) => {
@@ -1609,22 +1625,65 @@ async function sendOutboxItem(id: string): Promise<void> {
   } catch (err) {
     log('error', 'SMTP', acc.email, friendlyError(err));
     updateOutbox(id, { status: 'failed', error: friendlyError(err) });
+    // nobody is waiting for this one: say so
+    if (wasScheduled) showNotification(t('outbox.laterFailed'), `${item.subject || t('mail.noSubject')}\n${friendlyError(err)}`, undefined, showWindow);
   }
   sendOutbox();
 }
 
-ipcMain.handle('outbox:send', (_e, mail: OutgoingMail) => {
+// "Send later": look every 10 s what is due. A clock check instead of one long timer, so it also works
+// after sleep. Mails due while Agenoras was closed go out after the start.
+const LATER_WAIT = 15 * 60_000;
+const noNetSince = new Map<string, number>();
+let checkingDue = false;
+async function sendDue(): Promise<void> {
+  if (checkingDue) return;
+  checkingDue = true;
+  try {
+    for (const { id, accountId } of dueOutbox()) {
+      const acc = getAccount(accountId);
+      if (!acc && accountLocked(accountId)) continue; // goes out once unlocked
+      // No network yet (just woken up, offline): keep it waiting. Asked before anything is sent, so
+      // nothing goes out twice; after a while it is sent anyway and fails with the reason.
+      if (acc) {
+        const reachable = await dns.promises.lookup(acc.smtpHost).then(() => true, () => false);
+        const since = noNetSince.get(id) ?? Date.now();
+        if (!reachable && Date.now() - since < LATER_WAIT) {
+          noNetSince.set(id, since);
+          continue;
+        }
+      }
+      noNetSince.delete(id);
+      // edited, discarded or sent by hand meanwhile
+      if (outboxItem(id)?.status === 'scheduled') void runOutbox(id);
+    }
+  } finally {
+    checkingDue = false;
+  }
+}
+
+ipcMain.handle('outbox:send', (_e, mail: OutgoingMail, sendAt?: string) => {
   const identity = getIdentity(mail?.identityId);
   const acc = identity && getAccount(identity.accountId);
   if (!identity || !acc) throw new Error(t('err.senderNotFound'));
   const notApproved = (mail.files ?? []).find((f) => !approvedFiles.has(f));
   if (notApproved) throw new Error(t('err.fileNotApproved', { name: path.basename(notApproved) }));
   if (mail.fromAlias && !aliasFits(identity, mail.fromAlias)) throw new Error(t('err.senderNotFound'));
-  const item = addOutbox(acc.id, withAlias(identity, mail.fromAlias).email, mail);
-  void runOutbox(item.id);
+  const at = sendAt ? Date.parse(String(sendAt)) : 0;
+  if (Number.isNaN(at)) throw new Error(t('later.invalid'));
+  const later = at > Date.now();
+  // forwarded from an opened .eml file: that one is only in memory, so keep a copy of its attachments
+  if (later && mail.forward?.indexes.length && isEml(mail.forward.accountId)) {
+    const files = emlFiles(mail.forward.accountId);
+    const kept = mail.forward.indexes.map((i) => files[i]).filter(Boolean).map((f) => ({ filename: f.filename, content: f.content.toString('base64'), contentType: f.contentType }));
+    mail = { ...mail, forward: undefined, extraAttachments: [...(mail.extraAttachments ?? []), ...kept] };
+  }
+  const item = addOutbox(acc.id, withAlias(identity, mail.fromAlias).email, mail, later ? new Date(at).toISOString() : undefined);
+  if (later) sendOutbox();
+  else void runOutbox(item.id);
   return item.id;
 });
-ipcMain.handle('outbox:list', () => outboxList());
+ipcMain.handle('outbox:list', () => visibleOutbox());
 
 // Replies and forwards of one mail: sent from Agenoras (with date and recipients), otherwise own replies
 // found in the cache (e.g. written with another program, then in "Sent")
@@ -1676,7 +1735,10 @@ ipcMain.handle('outbox:edit', async (_e, id: string) => {
     bcc: m.bcc,
     subject: m.subject,
     html: m.draftHtml,
-    body: m.draftHtml ? undefined : m.text,
+    htmlSource: m.htmlSource,
+    layout: m.layout,
+    sendAt: item.sendAt,
+    body: m.draftHtml || m.htmlSource ? undefined : m.text,
     inReplyTo: m.inReplyTo,
     references: m.references,
     sendMode: m.individual?.length ? 'each' : undefined,
@@ -1696,14 +1758,15 @@ ipcMain.handle('settings:identities', async (_e, list: Identity[]) => {
   // embed external images in HTML signatures – recipients see them without loading anything
   for (const i of list ?? []) {
     if (i.signatureHtml && hasRemoteImages(i.signatureHtml)) i.signatureHtml = await inlineRemoteImages(i.signatureHtml);
+    if (i.layoutHtml && hasRemoteImages(i.layoutHtml)) i.layoutHtml = await inlineRemoteImages(i.layoutHtml, true);
   }
   return saveIdentities(list);
 });
-ipcMain.handle('settings:signatureFile', async (e) => {
+ipcMain.handle('settings:signatureFile', async (e, layout?: boolean) => {
   const w = BrowserWindow.fromWebContents(e.sender) ?? win!;
-  const res = await dialog.showOpenDialog(w, { title: t('dlg.pickSignature'), properties: ['openFile'], filters: [{ name: 'HTML', extensions: ['html', 'htm'] }] });
+  const res = await dialog.showOpenDialog(w, { title: t(layout ? 'layout.file' : 'dlg.pickSignature'), properties: ['openFile'], filters: [{ name: 'HTML', extensions: ['html', 'htm'] }] });
   if (res.canceled || !res.filePaths[0]) return null;
-  return loadSignatureFile(res.filePaths[0]);
+  return loadSignatureFile(res.filePaths[0], !!layout);
 });
 ipcMain.handle('settings:trustSender', (_e, email: string) => trustSender(email));
 ipcMain.handle('settings:blockRecipient', (_e, email: string) => blockRecipient(email));
@@ -1883,6 +1946,12 @@ ipcMain.handle('transfer:import', async (_e, password: string) => {
 });
 
 // Offline copy: state and progress (Settings → General, status at the bottom of the sidebar)
+// The network is back: connections from before are dead even if they don't know it yet
+let onlineTimer: NodeJS.Timeout | undefined;
+ipcMain.on('net:online', () => {
+  clearTimeout(onlineTimer);
+  onlineTimer = setTimeout(reconnectAll, 2000);
+});
 ipcMain.handle('offline:status', () => offlineProgress());
 ipcMain.handle('offline:now', () => restartOffline());
 onOfflineProgress((p) => BrowserWindow.getAllWindows().forEach((w) => w.webContents.send('offline:progress', p)));
@@ -2139,6 +2208,9 @@ async function rulesFor(accountId: string): Promise<void> {
   }
 }
 
+setOnConnected((accountId) => {
+  offlineReconnected(accountId);
+});
 setOnReconnect((accountId) => win?.webContents.send('mail:new', accountId, false)); // reload, no sound
 
 setOnNewMail(async (accountId, grew) => {
@@ -2178,6 +2250,7 @@ app.whenReady().then(() => {
   cleanPrintFiles();
   cleanPreviewFiles();
   nativeTheme.themeSource = getSettings().theme;
+  setInterval(() => void sendDue(), 10_000);
   powerMonitor.on('resume', () => setTimeout(reconnectAll, 3000)); // give the network a moment to come back
   // Log out / shut down: quit on our own before the system takes the helper processes away
   // (otherwise Chromium tries to restart them, can't, and ends with a crash report)

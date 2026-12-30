@@ -14,6 +14,8 @@ export interface Identity {
   name: string;
   email: string;
   signature: string; // plain-text signature
+  layoutHtml?: string; // own HTML around the text of a reply; {{Content}} marks the place
+  layoutNew?: boolean; // use the layout for new emails too
   signatureHtml?: string; // HTML signature (takes precedence), images embedded as data: URLs
   primary: boolean;
   aliasPattern?: string; // dynamic aliases: a reply to an address matching this (regex, whole address) is sent from it
@@ -236,6 +238,7 @@ export function saveIdentities(list: Identity[]): Identity[] {
       email,
       signature: String(i.signature ?? ''),
       ...(i.signatureHtml && String(i.signatureHtml).trim() ? { signatureHtml: String(i.signatureHtml) } : {}),
+      ...(i.layoutHtml && String(i.layoutHtml).trim() ? { layoutHtml: String(i.layoutHtml), ...(i.layoutNew ? { layoutNew: true } : {}) } : {}),
       primary: !!i.primary,
       ...cleanPattern(i.aliasPattern),
     });

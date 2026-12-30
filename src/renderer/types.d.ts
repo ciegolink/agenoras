@@ -84,6 +84,8 @@ interface OutgoingMail {
   extraAttachments?: { filename: string; content: string; contentType: string }[];
   individual?: { to: string; subject: string; text: string; html?: string }[];
   draftHtml?: string;
+  htmlSource?: string;
+  layout?: boolean;
   answers?: MailRef & { kind: 'reply' | 'forward'; messageId?: string };
 }
 
@@ -93,7 +95,8 @@ interface OutboxItem {
   from: string;
   to: string[];
   subject: string;
-  status: 'sending' | 'failed';
+  status: 'sending' | 'failed' | 'scheduled';
+  sendAt?: string; // "send later"
   done: number;
   total: number;
   error: string;
@@ -113,6 +116,8 @@ interface Identity {
   email: string;
   signature: string;
   signatureHtml?: string;
+  layoutHtml?: string; // own HTML around the text of a reply
+  layoutNew?: boolean;
   primary: boolean;
   aliasPattern?: string; // dynamic aliases: regex for the whole address
 }
@@ -159,6 +164,9 @@ interface ComposeOpts {
   files?: PickedFile[];
   attachData?: { filename: string; content: string; contentType: string }[]; // e.g. an event as .ics
   html?: string; // the whole editor content as it was (a mail from the outbox, signature included)
+  htmlSource?: string; // written as HTML code (outbox): opens in HTML mode again
+  layout?: boolean; // from the outbox: with the sender's layout or not
+  sendAt?: string; // from the outbox: it was to be sent at this time
   source?: MailRef & { messageId?: string }; // the mail replied to or forwarded – gets marked after sending
 }
 
@@ -467,10 +475,26 @@ interface Contact {
   title: string;
   emails: Labeled[];
   phones: Labeled[];
-  addresses?: Labeled[]; // postal addresses, lines joined with "\n" (older cache: missing)
+  addresses?: (Labeled & { parts?: AddressParts })[]; // postal addresses, lines joined with "\n" (older cache: missing)
+  urls?: Labeled[];
   note: string;
-  birthday: string;
+  birthday: string; // YYYY-MM-DD, or --MM-DD without a year
   photo?: string;
+}
+
+interface AddressParts {
+  street: string;
+  extra: string;
+  postal: string;
+  city: string;
+  region: string;
+  country: string;
+}
+
+// A row of the contact dialog. was = the entry it started as (missing = new row)
+interface LabeledInput extends Labeled {
+  was?: Labeled;
+  parts?: AddressParts; // addresses: only if new or changed
 }
 
 interface ContactInput {
@@ -480,8 +504,11 @@ interface ContactInput {
   lastName: string;
   org: string;
   title: string;
-  emails: string[];
-  phones: string[];
+  emails: LabeledInput[];
+  phones: LabeledInput[];
+  addresses?: LabeledInput[]; // undefined = unchanged
+  urls?: LabeledInput[]; // undefined = unchanged
+  birthday?: string; // undefined = unchanged, '' = remove
   note: string;
   photo?: string | null;
 }
@@ -564,6 +591,7 @@ interface Window {
     listMail(accountId: string | string[] | null, folder?: string): Promise<{ mails: MailSummary[]; errors: { accountId: string; message: string }[] }>;
     olderMail(accountId: string | string[] | null, folder: string, before: Record<string, number>): Promise<{ mails: MailSummary[]; done: string[] }>;
     inboxUnseen(): Promise<Record<string, number>>;
+    netOnline(): void;
     setBadge(n: number): void;
     getMail(accountId: string, folder: string, uid: number, loadImages?: boolean, markRead?: boolean): Promise<MailDetail>;
     setSeen(accountId: string, folder: string, uids: number[], seen: boolean): Promise<void>;
@@ -573,8 +601,8 @@ interface Window {
     mailsByMessageIds(ids: string[]): Promise<MailSummary[]>;
     findByMessageIds(ids: string[]): Promise<{ found: number; missing: number }>;
     knownAddresses(): Promise<{ name: string; address: string }[]>;
-    searchMail(accountId: string | null, folder: string | null, query: string, onServer?: boolean): Promise<{ mails: MailSummary[]; errors: { accountId: string; message: string }[]; more?: boolean }>;
-    searchCachedMail(accountId: string | null, folder: string | null, query: string): Promise<MailSummary[]>;
+    searchMail(accountId: string | string[] | null, folder: string | null, query: string, onServer?: boolean): Promise<{ mails: MailSummary[]; errors: { accountId: string; message: string }[]; more?: boolean }>;
+    searchCachedMail(accountId: string | string[] | null, folder: string | null, query: string): Promise<MailSummary[]>;
     avatars(emails: string[]): Promise<Record<string, string | null>>;
     invite: {
       respond(accountId: string, folder: string, uid: number, partstat: 'ACCEPTED' | 'TENTATIVE' | 'DECLINED', calendarId: string | null): Promise<boolean>;
@@ -628,7 +656,7 @@ interface Window {
       onProgress(cb: (p: OfflineProgress) => void): void;
     };
     outbox: {
-      send(mail: OutgoingMail): Promise<string>;
+      send(mail: OutgoingMail, sendAt?: string): Promise<string>;
       list(): Promise<OutboxItem[]>;
       retry(id: string): Promise<void>;
       discard(id: string): Promise<void>;
@@ -649,6 +677,7 @@ interface Window {
       done(status: string): Promise<void>;
       sent(): Promise<void>;
       focusPopup(): Promise<void>;
+      previewHtml(html: string): Promise<string>;
       onDim(cb: (on: boolean) => void): void;
     };
     settings: {
@@ -665,7 +694,7 @@ interface Window {
       setMailLabel(keys: string[], labelId: string, on: boolean): Promise<Record<string, string[]>>;
       saveNotify(n: NotifySettings): Promise<NotifySettings>;
       setTheme(theme: 'dark' | 'light' | 'system'): Promise<string>;
-      signatureFile(): Promise<string | null>;
+      signatureFile(layout?: boolean): Promise<string | null>;
       trustSender(email: string): Promise<void>;
       blockRecipient(email: string): Promise<string[]>;
       saveIdentities(list: Identity[]): Promise<Identity[]>;

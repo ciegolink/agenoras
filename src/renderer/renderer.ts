@@ -57,7 +57,7 @@ const accountOf = (id: string) => accounts.find((a) => a.id === id);
 const colorOf = (id: string) => readable(accountOf(id)?.color ?? '#969993');
 // mails that can currently be in the list (folder or search hits)
 const listSource = () => searchResults ?? mails;
-const summaryOf = (key: string) => listSource().find((m) => mailKey(m) === key) ?? mails.find((m) => mailKey(m) === key);
+const summaryOf = (key: string) => listSource().find((m) => mailKey(m) === key) ?? mails.find((m) => mailKey(m) === key) ?? folderHits.find((m) => mailKey(m) === key);
 
 function setStatus(text: string): void {
   el('#status').textContent = text;
@@ -255,7 +255,7 @@ function markActive(): void {
 function renderVirtualList(showAll = false): void {
   const box = document.querySelector<HTMLElement>('#virtual-list');
   if (!box) return;
-  // Outbox: only while something is being sent or waits after an error
+  // Outbox: only while something is being sent, is to be sent later or waits after an error
   const failed = outboxItems.filter((x) => x.status === 'failed').length;
   const outbox = outboxItems.length
     ? `<button class="box vbox outbox-box${outboxView ? ' active' : ''}${failed ? ' has-failed' : ''}" data-virtual="outbox"><span class="vico">${failed ? svgIco('<path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/>', 14) : svgIco('<path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/>', 14)}</span><span class="name">${esc(t('outbox.title'))}</span><span class="count">${outboxItems.length}</span></button>`
@@ -538,9 +538,9 @@ function renderOutbox(): void {
           const state =
             x.status === 'sending'
               ? `<span class="ob-state"><span class="ai-spin" aria-hidden="true"></span>${esc(x.total > 1 ? t('outbox.progress', { done: x.done, total: x.total }) : t('outbox.sending'))}</span>`
-              : `<span class="ob-state failed">${esc(x.error || t('outbox.failedShort'))}</span>
+              : `${x.status === 'scheduled' ? `<span class="ob-state">${svgIco('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', 13)}${esc(t('outbox.scheduled', { date: fmtLong(x.sendAt ?? '') }))}</span>` : `<span class="ob-state failed">${esc(x.error || t('outbox.failedShort'))}</span>`}
                  <span class="ob-acts">
-                   <button type="button" class="btn ghost sm" data-outbox-act="retry">${esc(t('outbox.retry'))}</button>
+                   <button type="button" class="btn ghost sm" data-outbox-act="retry">${esc(t(x.status === 'scheduled' ? 'outbox.sendNow' : 'outbox.retry'))}</button>
                    ${x.editable ? `<button type="button" class="btn ghost sm" data-outbox-act="edit">${esc(t('outbox.edit'))}</button>` : ''}
                    <button type="button" class="btn ghost sm danger-text" data-outbox-act="discard">${esc(t('outbox.discard'))}</button>
                  </span>`;
@@ -582,6 +582,7 @@ function paintOutbox(items: OutboxItem[]): void {
 window.api.outbox.onChanged(paintOutbox);
 // Back online: send what failed meanwhile once more (a mail that fails again just stays)
 window.addEventListener('online', () => {
+  window.api.netOnline();
   for (const x of outboxItems) if (x.status === 'failed') void window.api.outbox.retry(x.id).catch(() => {});
 });
 window.api.outbox.list().then(paintOutbox).catch(() => {});
@@ -625,9 +626,61 @@ document.addEventListener('click', (e) => {
 
 function clearQuickFilter(): void {
   el<HTMLInputElement>('#quick-filter').value = '';
+  clearTimeout(folderTimer);
+  folderHits = [];
+  folderHitsKey = '';
+  folderSearching = false;
 }
 
-el('#quick-filter').addEventListener('input', () => renderList());
+// The quick filter also searches the whole open folder, not only the loaded mails:
+// first the offline copy (at once), then the server – with the message text and older mails
+let folderHits: MailSummary[] = [];
+let folderHitsKey = '';
+let folderSearching = false;
+let folderTimer: number | undefined;
+const quickFilterText = () => el<HTMLInputElement>('#quick-filter').value.trim().toLowerCase();
+const folderSearchKey = (q: string) => `${scopeKey()}|${currentAccount ? currentFolder : 'INBOX'}|${q}`;
+
+async function searchFolder(): Promise<void> {
+  const q = quickFilterText();
+  const scope = listScope();
+  if (q.length < 2 || inVirtual() || isSearchView() || (Array.isArray(scope) && !scope.length)) return;
+  const key = folderSearchKey(q);
+  const folder = currentAccount ? currentFolder : 'INBOX';
+  const still = () => folderHitsKey === key && folderSearchKey(quickFilterText()) === key;
+  const add = (list: MailSummary[]) => {
+    const have = new Set(folderHits.map(mailKey));
+    const withFolder = list.map((m) => ({ ...m, folder: m.folder ?? folder })); // cached summaries may lack it
+    folderHits = [...folderHits, ...withFolder.filter((m) => !have.has(mailKey(m)))];
+  };
+  folderHitsKey = key;
+  folderHits = [];
+  folderSearching = true;
+  renderList();
+  try {
+    add(await window.api.searchCachedMail(scope, folder, q));
+    if (!still()) return;
+    renderList();
+    const res = await window.api.searchMail(scope, folder, q, true);
+    if (!still()) return;
+    add(res.mails);
+    if (res.errors.length) setStatus(res.errors.map((e) => `${accountOf(e.accountId)?.email ?? t('account.generic')}: ${e.message}`).join(' · '));
+  } catch (err) {
+    if (still()) setStatus(errMsg(err));
+  } finally {
+    if (still()) {
+      folderSearching = false;
+      renderList();
+    }
+  }
+}
+
+el('#quick-filter').addEventListener('input', () => {
+  clearTimeout(folderTimer);
+  folderSearching = false;
+  renderList();
+  if (quickFilterText().length >= 2) folderTimer = window.setTimeout(() => void searchFolder(), 350);
+});
 el('#quick-filter').addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   clearQuickFilter();
@@ -976,6 +1029,12 @@ function renderList(): void {
     return;
   }
   let shown = searchPage ? (searchResults ?? []) : qf ? mails.filter((m) => `${m.from} ${m.fromAddress} ${m.toName ?? ''} ${m.subject}`.toLowerCase().includes(qf)) : mails;
+  // quick filter: plus what the search of the whole folder found (also in the text, also older mails)
+  const folderBusy = !searchPage && qf.length >= 2 && folderSearching;
+  if (!searchPage && qf.length >= 2 && folderHitsKey === folderSearchKey(qf) && folderHits.length) {
+    const have = new Set(shown.map(mailKey));
+    shown = [...shown, ...folderHits.filter((m) => !have.has(mailKey(m)))].sort((a, b) => b.date.localeCompare(a.date));
+  }
   if (listFilter === 'unread') shown = shown.filter((m) => !m.seen);
   else if (listFilter === 'attach') shown = shown.filter((m) => m.hasAttachments);
   else if (listFilter === 'flagged') shown = shown.filter((m) => m.flagged);
@@ -1027,7 +1086,7 @@ function renderList(): void {
       : searchPage && q && phase === 'idle' && searchMore && mailKind
         ? `<button type="button" class="hit-more search-server" data-search-server>${esc(t('search.onServer'))}</button>`
         : '';
-  const extraHtml = (typing ? progressRow(t('search.runningAll')) : '') + (q ? searchHitsHtml(evs, cts, tks, fds, shown.length) : '') + serverRow;
+  const extraHtml = (typing ? progressRow(t('search.runningAll')) : '') + (folderBusy ? progressRow(t('mail.searchingFolder')) : '') + (q ? searchHitsHtml(evs, cts, tks, fds, shown.length) : '') + serverRow;
   // Conversations: only in normal folders, not while searching or in filtered/virtual views
   let rows = !q && !qf && !inVirtual() ? buildThreads(shown) : shown;
   // many hits: drawn in steps, more follow while scrolling down
@@ -1504,6 +1563,7 @@ async function removeMails(keys: string[], action: 'delete' | 'archive' | { move
   const gone = new Set(keys);
   mails = mails.filter((m) => !gone.has(mailKey(m)));
   olderMails = olderMails.filter((m) => !gone.has(mailKey(m)));
+  folderHits = folderHits.filter((m) => !gone.has(mailKey(m)));
   if (searchResults) searchResults = searchResults.filter((m) => !gone.has(mailKey(m)));
   clearReader();
   renderList();
@@ -2747,7 +2807,7 @@ async function toggleFlag(keys: string[], force?: boolean): Promise<void> {
     groups.set(`${p.accountId}|${p.folder}`, g);
   }
   const set = new Set(keys);
-  for (const m of [...mails, ...(searchResults ?? []), ...flaggedMails]) if (set.has(mailKey(m))) m.flagged = on;
+  for (const m of [...mails, ...folderHits, ...(searchResults ?? []), ...flaggedMails]) if (set.has(mailKey(m))) m.flagged = on;
   // update the "Important" collection right away
   if (on) for (const m of list) if (!flaggedMails.some((x) => mailKey(x) === mailKey(m))) flaggedMails.unshift({ ...m, flagged: true });
   else flaggedMails = flaggedMails.filter((m) => !set.has(mailKey(m)));
@@ -2755,6 +2815,7 @@ async function toggleFlag(keys: string[], force?: boolean): Promise<void> {
     await animateRowsOut(keys, 'move');
     mails = mails.filter((m) => !set.has(mailKey(m)));
     olderMails = olderMails.filter((m) => !set.has(mailKey(m)));
+    folderHits = folderHits.filter((m) => !set.has(mailKey(m)));
     clearReader();
   }
   renderList();
@@ -3179,6 +3240,7 @@ window.api.privacy.onChanged(async (state) => {
   mails = mails.filter((m) => !gone(m));
   olderMails = olderMails.filter((m) => !gone(m));
   flaggedMails = flaggedMails.filter((m) => !gone(m));
+  folderHits = folderHits.filter((m) => !gone(m));
   if (searchResults) searchResults = searchResults.filter((m) => !gone(m));
   selected = new Set([...selected].filter((k) => accountOf(parseKey(k).accountId)));
   if (currentMsg && gone(currentMsg)) clearReader();

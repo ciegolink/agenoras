@@ -63,8 +63,10 @@ All versions and release notes: [Releases](https://github.com/ciegolink/agenoras
 - Multiple recipients in To/Cc/Bcc with suggestions from contacts and previous correspondents
 - Send to all or individually to each recipient, with placeholders such as `{{FirstName}}`
 - Sender identities and aliases per account, each with a text or HTML signature; compact, searchable list for many signatures
+- Own HTML layout per sender: replies are placed in it automatically (logo, colours, footer), with preview
 - Templates, priority, attachments by drag and drop, adjustable undo delay (0–5 s)
 - Outbox: after the undo delay the compose window closes and the mail is sent in the background; failed mails stay in the outbox (also across restarts) to be sent again, edited or discarded
+- Send later: at any date and time; scheduled mails wait in the outbox
 
 **Calendar and tasks**
 - CalDAV week view with month overview, drag to move or resize, drag on an empty slot to create
@@ -79,6 +81,7 @@ All versions and release notes: [Releases](https://github.com/ciegolink/agenoras
 **Contacts**
 - CardDAV address books with photo upload, create contacts directly from a mail
 - Local address books without a server
+- Several emails, phone numbers, addresses and websites per contact, each with its kind (home, work, mobile, fax, other), birthday; details from other apps that Agenoras doesn't show stay on the card
 - Multi-select (Ctrl/Shift+click, Ctrl+A) to write to several contacts at once
 - Distribution lists stored only in the app (`lists.json`): add contacts by drag and drop or from the contact view, also addresses that aren't contacts; offered as a suggestion in the To field; send to all or individually to each
 
@@ -233,7 +236,8 @@ The AI model runs locally in a separate process (`utilityProcess`). Texts are pr
    │  ├─ caldav.ts       Calendars, events, recurrence (ical.js)
    │  ├─ invites.ts      Meeting invitations (iMIP)
    │  ├─ tasks.ts        CalDAV tasks (VTODO)
-   │  ├─ carddav.ts      Address books, vCards
+   │  ├─ carddav.ts      Address books
+   │  ├─ vcard.ts        Read and write vCards
    │  ├─ lists.ts        Distribution lists (lists.json)
    │  ├─ rss.ts          RSS/Atom feeds: storage, fetching, parsing, article cache, archive, star
    │  ├─ pins.ts         Pin sidebar items

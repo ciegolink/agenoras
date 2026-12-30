@@ -74,6 +74,7 @@ contextBridge.exposeInMainWorld('api', {
   listMail: (accountId: string | string[] | null, folder?: string) => ipcRenderer.invoke('mail:list', accountId, folder),
   olderMail: (accountId: string | string[] | null, folder: string, before: Record<string, number>) => ipcRenderer.invoke('mail:older', accountId, folder, before),
   inboxUnseen: () => ipcRenderer.invoke('mail:inboxUnseen'),
+  netOnline: () => ipcRenderer.send('net:online'),
   setBadge: (n: number) => ipcRenderer.send('badge:set', n),
   getMail: (accountId: string, folder: string, uid: number, loadImages?: boolean, markRead = true) => ipcRenderer.invoke('mail:get', accountId, folder, uid, !!loadImages, markRead),
   setSeen: (accountId: string, folder: string, uids: number[], seen: boolean) => ipcRenderer.invoke('mail:seen', accountId, folder, uids, seen),
@@ -83,8 +84,8 @@ contextBridge.exposeInMainWorld('api', {
   mailsByMessageIds: (ids: string[]) => ipcRenderer.invoke('mail:byMessageIds', ids),
   findByMessageIds: (ids: string[]) => ipcRenderer.invoke('mail:findByMessageIds', ids),
   knownAddresses: () => ipcRenderer.invoke('addresses:list'),
-  searchMail: (accountId: string | null, folder: string | null, query: string, onServer = false) => ipcRenderer.invoke('mail:search', accountId, folder, query, onServer),
-  searchCachedMail: (accountId: string | null, folder: string | null, query: string) => ipcRenderer.invoke('mail:search:cached', accountId, folder, query),
+  searchMail: (accountId: string | string[] | null, folder: string | null, query: string, onServer = false) => ipcRenderer.invoke('mail:search', accountId, folder, query, onServer),
+  searchCachedMail: (accountId: string | string[] | null, folder: string | null, query: string) => ipcRenderer.invoke('mail:search:cached', accountId, folder, query),
   avatars: (emails: string[]) => ipcRenderer.invoke('avatars:get', emails),
   invite: {
     respond: (accountId: string, folder: string, uid: number, partstat: string, calendarId: string | null) => ipcRenderer.invoke('invite:respond', accountId, folder, uid, partstat, calendarId),
@@ -164,7 +165,7 @@ contextBridge.exposeInMainWorld('api', {
     },
   },
   outbox: {
-    send: (mail: unknown) => ipcRenderer.invoke('outbox:send', mail),
+    send: (mail: unknown, sendAt?: string) => ipcRenderer.invoke('outbox:send', mail, sendAt),
     list: () => ipcRenderer.invoke('outbox:list'),
     retry: (id: string) => ipcRenderer.invoke('outbox:retry', id),
     discard: (id: string) => ipcRenderer.invoke('outbox:discard', id),
@@ -268,7 +269,7 @@ contextBridge.exposeInMainWorld('api', {
     saveIdentities: (list: unknown) => ipcRenderer.invoke('settings:identities', list),
     saveTemplates: (list: unknown) => ipcRenderer.invoke('settings:templates', list),
     setTheme: (theme: string) => ipcRenderer.invoke('settings:theme', theme),
-    signatureFile: () => ipcRenderer.invoke('settings:signatureFile'),
+    signatureFile: (layout?: boolean) => ipcRenderer.invoke('settings:signatureFile', layout),
     trustSender: (email: string) => ipcRenderer.invoke('settings:trustSender', email),
     blockRecipient: (email: string) => ipcRenderer.invoke('settings:blockRecipient', email),
     saveNotify: (n: unknown) => ipcRenderer.invoke('settings:notify', n),
@@ -296,6 +297,7 @@ contextBridge.exposeInMainWorld('api', {
     done: (status: string) => ipcRenderer.invoke('compose:done', status),
     sent: () => ipcRenderer.invoke('compose:sent'),
     focusPopup: () => ipcRenderer.invoke('compose:focusPopup'),
+    previewHtml: (html: string) => ipcRenderer.invoke('compose:previewHtml', html),
     onDim: (cb: (on: boolean) => void) => {
       ipcRenderer.on('compose:dim', (_e, on: boolean) => cb(on));
     },

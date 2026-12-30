@@ -33,6 +33,7 @@ let answerRef: (MailRef & { kind: 'reply' | 'forward' }) | undefined; // replied
 let identities: Identity[] = [];
 let templates: Template[] = [];
 let sendMode: 'all' | 'each' = 'all';
+let sendLater = ''; // ISO time chosen under "Send later", for the next submit only
 let stickyEach = false; // "Individually to each" chosen in the mail view
 let cAccounts: Account[] = [];
 let cContacts: Contact[] = [];
@@ -200,10 +201,25 @@ editor.addEventListener('keydown', (e) => {
   }
 });
 
+// what was written, without signature and quote
+const writtenText = () => {
+  const box = editor.cloneNode(true) as HTMLElement;
+  box.querySelectorAll('[data-sig], [data-quote]').forEach((n) => n.remove());
+  return !!box.textContent?.trim() || !!box.querySelector('img, table');
+};
+
 // Paste: sanitize foreign HTML, embed images from the clipboard
 editor.addEventListener('paste', (e) => {
   const cd = e.clipboardData;
   if (!cd) return;
+  const plain = cd.getData('text/plain');
+  if (/^\s*(<!doctype html|<html[\s>])/i.test(plain) && !writtenText()) {
+    // HTML code of a whole mail (e.g. a newsletter) into an empty mail: sent as it is instead of being cleaned up
+    e.preventDefault();
+    enterHtmlMode(plain);
+    setInfo(t('ed.htmlPasted'));
+    return;
+  }
   const html = cd.getData('text/html');
   const imageItem = Array.from(cd.items).find((i) => i.kind === 'file' && i.type.startsWith('image/'));
   e.preventDefault();
@@ -806,7 +822,57 @@ el('#btn-from').addEventListener('click', () => {
 fromSelect().addEventListener('change', () => {
   applySignature(fromSelect().value);
   paintFromDot();
+  paintLayoutBar();
 });
+
+// Layout of the sender (Settings → Senders & signatures): added around the text when sending
+let layoutChoice: boolean | undefined; // switched on or off for this mail
+let composeMode: ComposeOpts['mode'];
+const senderLayout = () => (htmlMode ? '' : identityOf(fromSelect().value)?.layoutHtml ?? '');
+const layoutOn = () => !!senderLayout() && (layoutChoice ?? (composeMode === 'reply' || composeMode === 'replyAll' || (composeMode !== 'forward' && !!identityOf(fromSelect().value)?.layoutNew)));
+
+function paintLayoutBar(): void {
+  const on = layoutOn();
+  el('#layout-bar').hidden = !senderLayout();
+  el('#layout-text').textContent = t(on ? 'layout.on' : 'layout.off');
+  el('#btn-layout-preview').hidden = !on;
+  el('#btn-layout-toggle').textContent = t(on ? 'layout.without' : 'layout.with');
+}
+
+// The editor content inside the layout. r = the only recipient (null: several, placeholders in the text stay)
+function withLayout(r: Recipient | null, at?: Date): string {
+  const layout = senderLayout();
+  const box = editor.cloneNode(true) as HTMLElement;
+  const take = (sel: string) =>
+    [...box.querySelectorAll(sel)]
+      .filter((n) => !n.parentElement?.closest(sel))
+      .map((n) => (n.remove(), n.outerHTML))
+      .join('');
+  const fill = (html: string) => (r ? personalizeHtml(sanitizeHtml(html), r, at) : sanitizeHtml(html));
+  const quote = fill(take('[data-quote]'));
+  const signature = layoutHas(layout, LAYOUT_SIG) ? fill(take('[data-sig]')) : '';
+  const empty = '(?:<(?:p|div)>(?:\\s|&nbsp;|<br>)*</(?:p|div)>\\s*)+';
+  const content = fill(box.innerHTML).trim().replace(new RegExp(`^${empty}`, 'i'), '').replace(new RegExp(`${empty}$`, 'i'), '');
+  // placeholders of the layout: for the first recipient, also when others are in the mail
+  const own = personalizeHtml(layout, r ?? recipients.to[0] ?? { name: '', address: '' }, at);
+  return applyLayout(own, content, signature, quote && `<div style="margin-top:24px">${wrapOutgoing(quote)}</div>`);
+}
+
+el('#btn-layout-toggle').addEventListener('click', () => {
+  layoutChoice = !layoutOn();
+  dirty = true;
+  paintLayoutBar();
+});
+el('#btn-layout-preview').addEventListener('click', async () => {
+  (['to', 'cc', 'bcc'] as RecipField[]).forEach(commitInput);
+  const html = withLayout(recipients.to.length === 1 ? recipients.to[0] : null);
+  const frame = el<HTMLIFrameElement>('#layout-frame');
+  frame.srcdoc = html;
+  el<HTMLDialogElement>('#dlg-layout-preview').showModal();
+  const full = await window.api.compose.previewHtml(html).catch(() => html);
+  if (full !== html) frame.srcdoc = full;
+});
+el('#btn-layout-close').addEventListener('click', () => el<HTMLDialogElement>('#dlg-layout-preview').close());
 
 // Templates
 // Toolbar dropdown menus (templates, priority, placeholders)
@@ -1046,9 +1112,11 @@ const PH_ALIASES: Record<string, string> = {
   datum: 'date', date: 'date', data: 'date', fecha: 'date',
 };
 const PLACEHOLDER_RE = new RegExp(`\\{\\{\\s*(${Object.keys(PH_ALIASES).map((k) => k.replace(/[-]/g, '\\-')).join('|')})\\s*\\}\\}`, 'gi');
-const hasPlaceholders = () => new RegExp(PLACEHOLDER_RE.source, 'i').test(`${editor.textContent} ${cfield('subject').value}`);
+// the layout counts too when it is used: "Dear {{FirstName}}" in it is personal as well (the date is the same for all)
+const PERSONAL_RE = new RegExp(`\\{\\{\\s*(${Object.keys(PH_ALIASES).filter((k) => PH_ALIASES[k] !== 'date').map((k) => k.replace(/[-]/g, '\\-')).join('|')})\\s*\\}\\}`, 'i');
+const hasPlaceholders = () => new RegExp(PLACEHOLDER_RE.source, 'i').test(`${htmlMode ? htmlCode.value : editor.textContent} ${cfield('subject').value}`) || (layoutOn() && PERSONAL_RE.test(senderLayout()));
 
-function placeholderValues(r: Recipient): Record<string, string> {
+function placeholderValues(r: Recipient, at = new Date()): Record<string, string> {
   const c = cContacts.find((x) => x.emails.some((e) => e.value.toLowerCase() === r.address.toLowerCase()));
   const name = c?.name || r.name || '';
   return {
@@ -1057,21 +1125,25 @@ function placeholderValues(r: Recipient): Record<string, string> {
     name,
     company: c?.org ?? '',
     email: r.address,
-    date: new Date().toLocaleDateString(LOCALE, { day: 'numeric', month: 'long', year: 'numeric' }),
+    date: at.toLocaleDateString(LOCALE, { day: 'numeric', month: 'long', year: 'numeric' }),
   };
 }
 
-function personalize(text: string, r: Recipient): string {
-  const v = placeholderValues(r);
+function personalize(text: string, r: Recipient, at?: Date): string {
+  const v = placeholderValues(r, at);
   return text
     .replace(PLACEHOLDER_RE, (_m, key: string) => v[PH_ALIASES[key.toLowerCase()]] ?? '')
     .replace(/ +([,.!?])/g, '$1') // "Hallo ," → "Hallo,"
     .replace(/[ \t]+$/gm, ''); // "Hallo " → "Hallo"
 }
 
-function personalizeHtml(html: string, r: Recipient): string {
-  const v = placeholderValues(r);
-  return html.replace(PLACEHOLDER_RE, (_m, key: string) => esc(v[PH_ALIASES[key.toLowerCase()]] ?? '')).replace(/ +([,.!?])/g, '$1');
+function personalizeHtml(html: string, r: Recipient, at?: Date): string {
+  const v = placeholderValues(r, at);
+  // "Hello {{FirstName}}," without a name → "Hello," (only there: spaces before a dot matter in CSS)
+  return html.replace(new RegExp(`( *)${PLACEHOLDER_RE.source}(?= *([,.!?])?)`, 'gi'), (_m, space: string, key: string, mark?: string) => {
+    const value = esc(v[PH_ALIASES[key.toLowerCase()]] ?? '');
+    return value || !mark ? space + value : '';
+  });
 }
 
 // Send: split button "to all" / "individually to each"
@@ -1079,14 +1151,46 @@ const toCount = () => recipients.to.length + (recipInput('to').value.trim() ? 1 
 
 function updateSendMenu(): void {
   const multi = toCount() > 1;
-  el<HTMLButtonElement>('#btn-send-menu').disabled = !multi;
+  // one recipient: only "Send later" is left to choose
+  document.querySelectorAll<HTMLElement>('#send-menu [data-mode]').forEach((b) => (b.hidden = !multi));
+  el('#later-each-row').hidden = !multi || stickyEach;
   el('#send-each-label').textContent = multi ? t('compose.sendEachN', { n: toCount() }) : t('compose.sendEach');
-  if (!multi) el('#send-menu').hidden = true;
 }
 
 el('#btn-send-menu').addEventListener('click', (e) => {
   e.stopPropagation();
+  updateSendMenu();
+  paintLater();
   el('#send-menu').hidden = !el('#send-menu').hidden;
+});
+
+// Send later: at a chosen date and time
+const localInput = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+function paintLater(): void {
+  el('#later-error').textContent = '';
+  const at = el<HTMLInputElement>('#later-at');
+  if (!at.value || new Date(at.value).getTime() <= Date.now()) {
+    // to start with: tomorrow at 8
+    const d = new Date();
+    at.value = localInput(new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 8));
+  }
+}
+function submitLater(at: Date): void {
+  if (!(at.getTime() > Date.now())) {
+    el('#later-error').textContent = t('later.invalid');
+    return;
+  }
+  el('#send-menu').hidden = true;
+  sendLater = at.toISOString();
+  sendMode = !el('#later-each-row').hidden && el<HTMLInputElement>('#later-each').checked ? 'each' : 'all';
+  cform.requestSubmit();
+}
+el('#later-ok').addEventListener('click', () => submitLater(new Date(el<HTMLInputElement>('#later-at').value)));
+// Enter would submit the form, i.e. send right away
+el('#later-at').addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter') return;
+  e.preventDefault();
+  submitLater(new Date(el<HTMLInputElement>('#later-at').value));
 });
 document.addEventListener('click', (e) => {
   if (!(e.target as HTMLElement).closest('#send-menu')) el('#send-menu').hidden = true;
@@ -1128,6 +1232,10 @@ function initCompose(o: ComposeOpts): void {
   const text = o.body ? o.body.split(/\r?\n/).map((l) => `<p>${esc(l) || '<br>'}</p>`).join('') + '<p><br></p>' : '<p><br></p><p><br></p>';
   // from the outbox: the content exactly as it was (signature and quote included)
   editor.innerHTML = o.html ? sanitizeHtml(o.html, true) : text + sigHtml(identity) + (o.quoteHtml ? `<div data-quote="1">${sanitizeHtml(o.quoteHtml)}</div>` : '');
+  composeMode = o.mode;
+  layoutChoice = o.layout;
+  if (o.htmlSource) enterHtmlMode(o.htmlSource); // from the outbox: it was written as HTML code
+  paintLayoutBar();
   threadInfo = { inReplyTo: o.inReplyTo, references: o.references };
   answerRef = o.source && (o.mode === 'reply' || o.mode === 'replyAll' || o.mode === 'forward') ? { ...o.source, kind: o.mode === 'forward' ? 'forward' : 'reply' } : undefined;
 
@@ -1153,7 +1261,12 @@ function initCompose(o: ComposeOpts): void {
     document.getSelection()?.removeAllRanges();
     document.getSelection()?.addRange(r);
   }
-  dirty = !!o.files?.length;
+  // a mail taken out of the outbox exists only here now: ask before closing
+  dirty = !!o.files?.length || !!o.html || !!o.htmlSource;
+  if (o.sendAt) {
+    el<HTMLInputElement>('#later-at').value = localInput(new Date(o.sendAt));
+    setInfo(t('later.was', { date: fmtLong(o.sendAt) }));
+  }
   if (o.sendMode === 'each' && recipients.to.length > 1) {
     stickyEach = true;
     el('#btn-send').textContent = t('compose.sendEachBtn');
@@ -1170,6 +1283,98 @@ cfield('subject').addEventListener('input', updateWindowTitle);
 // Track changes → ask when closing (the main process shows the prompt)
 cform.addEventListener('input', () => (dirty = true));
 editor.addEventListener('input', () => (dirty = true));
+
+// HTML mode: write or paste HTML code (e.g. a newsletter) – it is sent exactly as written,
+// with a live preview next to it. The normal editor would clean most of it away.
+let htmlMode = false;
+let htmlAtEnter = '';
+const htmlCode = el<HTMLTextAreaElement>('#html-code');
+const htmlPreview = el<HTMLIFrameElement>('#html-preview');
+let previewTimer: number | undefined;
+let previewSeq = 0;
+function paintPreview(): void {
+  clearTimeout(previewTimer);
+  previewTimer = window.setTimeout(async () => {
+    const seq = ++previewSeq;
+    const code = cleanCode(htmlCode.value);
+    const doc = isWholeDoc(code) ? code : `<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:12px">${wrapOutgoing(code)}</body></html>`;
+    htmlPreview.srcdoc = doc; // at once, external images follow (the window only shows data: images)
+    try {
+      const withImgs = await window.api.compose.previewHtml(doc);
+      if (seq === previewSeq && withImgs !== doc) htmlPreview.srcdoc = withImgs;
+    } catch {
+      /* preview without the external images */
+    }
+  }, 400);
+}
+
+function enterHtmlMode(code?: string): void {
+  htmlMode = true;
+  htmlCode.value = code ?? sanitizeHtml(editor.innerHTML).replace(/(<\/(p|div|h2|h3|blockquote|ul|ol|li|table|tr)>)/gi, '$1\n');
+  htmlAtEnter = htmlCode.value;
+  codeEd.refresh();
+  editor.hidden = true;
+  el('#html-mode').hidden = false;
+  el('.toolbar').classList.add('html-on');
+  el('#btn-html').setAttribute('aria-pressed', 'true');
+  paintLayoutBar();
+  htmlCode.focus();
+  htmlCode.setSelectionRange(0, 0);
+  paintPreview();
+}
+
+function leaveHtmlMode(): void {
+  const code = htmlCode.value;
+  if (code.trim() && code !== htmlAtEnter && !confirm(t('ed.htmlLeave'))) return;
+  htmlMode = false;
+  editor.innerHTML = sanitizeHtml(isWholeDoc(code) ? codeBody(code) : code, true);
+  editor.hidden = false;
+  el('#html-mode').hidden = true;
+  el('.toolbar').classList.remove('html-on');
+  el('#btn-html').setAttribute('aria-pressed', 'false');
+  paintLayoutBar();
+  editor.focus();
+}
+
+el('#btn-html').addEventListener('click', () => (htmlMode ? leaveHtmlMode() : enterHtmlMode()));
+const codeEd = setupCodeEditor(htmlCode, el('#code-hl'), el('#code-gutter'), () => {
+  dirty = true;
+  paintPreview();
+});
+
+// Divider between code and preview: drag it, arrow keys move it, double-click resets it (remembered)
+const SPLIT_KEY = 'compose.htmlSplit';
+const htmlBox = el('#html-mode');
+const split = el('#html-split');
+const setSplit = (pct: number, save = true) => {
+  const v = Math.min(80, Math.max(20, pct));
+  htmlBox.style.setProperty('--code-w', `${v}%`);
+  split.setAttribute('aria-valuenow', String(Math.round(v)));
+  if (save) localStorage.setItem(SPLIT_KEY, String(v));
+};
+setSplit(Number(localStorage.getItem(SPLIT_KEY)) || 50, false);
+split.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  split.setPointerCapture(e.pointerId);
+  htmlBox.classList.add('dragging'); // the preview would swallow the mouse otherwise
+  const r = htmlBox.getBoundingClientRect();
+  const move = (ev: PointerEvent) => setSplit(((ev.clientX - r.left) / r.width) * 100);
+  const up = () => {
+    htmlBox.classList.remove('dragging');
+    split.removeEventListener('pointermove', move);
+    split.removeEventListener('pointerup', up);
+  };
+  split.addEventListener('pointermove', move);
+  split.addEventListener('pointerup', up);
+});
+split.addEventListener('dblclick', () => setSplit(50));
+split.addEventListener('keydown', (e) => {
+  const now = parseFloat(htmlBox.style.getPropertyValue('--code-w')) || 50;
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+    e.preventDefault();
+    setSplit(now + (e.key === 'ArrowLeft' ? -5 : 5));
+  }
+});
 window.addEventListener('beforeunload', (e) => {
   if (dirty && !sent) {
     e.preventDefault();
@@ -1192,7 +1397,9 @@ cform.addEventListener('keydown', (e) => {
 cform.addEventListener('submit', async (e) => {
   e.preventDefault();
   const mode = stickyEach ? 'each' : sendMode;
+  const later = sendLater;
   sendMode = 'all'; // applies to this send only
+  sendLater = '';
   (['to', 'cc', 'bcc'] as RecipField[]).forEach(commitInput);
 
   const each = mode === 'each' && recipients.to.length > 1;
@@ -1216,6 +1423,7 @@ cform.addEventListener('submit', async (e) => {
   if (!each && all.length > 1 && hasPlaceholders()) {
     if (!confirm(t('compose.placeholdersConfirm'))) return;
     sendMode = 'each';
+    sendLater = later;
     return cform.requestSubmit();
   }
   if (each && (recipients.cc.length || recipients.bcc.length) && !confirm(t('compose.ccIgnoredConfirm'))) return;
@@ -1225,16 +1433,24 @@ cform.addEventListener('submit', async (e) => {
   const fmt = (r: Recipient) => (r.name ? `"${r.name.replace(/"/g, '')}" <${r.address}>` : r.address);
   const fwdIdx = composeAtts.filter((a) => a.kind === 'fwd').map((a) => (a as { index: number }).index);
   const subject = cfield('subject').value.trim();
-  const html = sanitizeHtml(editor.innerHTML);
+  const html = htmlMode ? cleanCode(htmlCode.value) : sanitizeHtml(editor.innerHTML);
   const single = !each && all.length === 1 ? all[0] : null;
+  const day = later ? new Date(later) : undefined; // {{Date}} = the day it is sent
+  const layout = layoutOn();
   const build = (r: Recipient | null) => {
-    const h = r ? personalizeHtml(html, r) : html;
-    return { subject: r ? personalize(subject, r) : subject, html: wrapOutgoing(h), text: htmlToText(h) };
+    if (layout) {
+      const full = withLayout(r, day);
+      return { subject: r ? personalize(subject, r, day) : subject, html: full, text: htmlToText(codeBody(full)) };
+    }
+    const h = r ? personalizeHtml(html, r, day) : html;
+    // own HTML code goes out as it is (no wrapper around a whole document)
+    return { subject: r ? personalize(subject, r, day) : subject, html: htmlMode ? h : wrapOutgoing(h), text: htmlToText(htmlMode ? codeBody(h) : h) };
   };
 
   // a few seconds to undo, then really send
   errBox.textContent = '';
-  if (!(await sendCountdown())) return;
+  // (not for "Send later": until then it waits in the outbox anyway)
+  if (!later && !(await sendCountdown())) return;
   // into the outbox: the window closes, the main process sends in the background
   const send = el<HTMLButtonElement>('#btn-send');
   send.disabled = true;
@@ -1254,11 +1470,13 @@ cform.addEventListener('submit', async (e) => {
       forward: fwdSource && fwdIdx.length ? { ...fwdSource, indexes: fwdIdx } : undefined,
       extraAttachments: composeAtts.filter((a) => a.kind === 'data').map((a) => ({ filename: a.name, content: (a as { content: string }).content, contentType: (a as { contentType: string }).contentType })),
       individual: each ? recipients.to.map((r) => ({ to: fmt(r), ...build(r) })) : undefined,
-      draftHtml: sanitizeHtml(editor.innerHTML, true),
+      draftHtml: htmlMode ? undefined : sanitizeHtml(editor.innerHTML, true),
+      htmlSource: htmlMode ? htmlCode.value : undefined,
+      layout: senderLayout() ? layout : undefined,
       answers: answerRef,
-    });
+    }, later || undefined);
     sent = true;
-    await window.api.compose.done(t('outbox.queued'));
+    await window.api.compose.done(later ? t('outbox.scheduled', { date: fmtLong(later) }) : t('outbox.queued'));
   } catch (err) {
     errBox.textContent = errMsg(err);
     hideSendOverlay();

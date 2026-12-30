@@ -605,6 +605,105 @@ function signatureBlock(idn: Identity, i: number, acc: Account): string {
     </div>`;
 }
 
+// Layout for replies: own HTML code with a preview
+const layoutDlg = el<HTMLDialogElement>('#dlg-layout');
+const layoutCode = el<HTMLTextAreaElement>('#layout-code');
+const layoutFrame = el<HTMLIFrameElement>('#layout-preview');
+let layoutIdn: Identity | null = null;
+let layoutAtOpen = '';
+let layoutImgs: string[] = []; // embedded images, shown as "embedded:1" so the code stays readable
+const foldImgs = (html: string) => html.replace(/data:image\/[\w.+-]+;base64,[A-Za-z0-9+/=]+/g, (u) => `embedded:${layoutImgs.push(u)}`);
+const unfoldImgs = (code: string) => code.replace(/\bembedded:(\d+)/g, (all, n: string) => layoutImgs[Number(n) - 1] ?? all);
+
+let layoutTimer: number | undefined;
+let layoutSeq = 0;
+function paintLayoutPreview(): void {
+  clearTimeout(layoutTimer);
+  layoutTimer = window.setTimeout(async () => {
+    const seq = ++layoutSeq;
+    const code = unfoldImgs(layoutCode.value);
+    const html = code.trim() ? applyLayout(code, `<p>${esc(t('layout.sample'))}</p>`, layoutIdn ? layoutIdn.signatureHtml?.trim() ? sanitizeHtml(layoutIdn.signatureHtml) : textToHtml(layoutIdn.signature) : '', '') : '';
+    layoutFrame.srcdoc = html;
+    const full = await window.api.compose.previewHtml(html).catch(() => html);
+    if (seq === layoutSeq && full !== html) layoutFrame.srcdoc = full;
+  }, 300);
+}
+const layoutEd = setupCodeEditor(layoutCode, el('#layout-hl'), el('#layout-gutter'), paintLayoutPreview);
+
+function setLayoutCode(html: string): void {
+  layoutImgs = [];
+  layoutCode.value = foldImgs(html);
+  layoutCode.setSelectionRange(0, 0);
+  layoutCode.scrollTo(0, 0);
+  layoutEd.refresh();
+  paintLayoutPreview();
+}
+
+const layoutToken = (k: string) => `{{${t(`ph.token.${k}`)}}}`;
+function openLayoutDialog(idn: Identity): void {
+  layoutIdn = idn;
+  setLayoutCode(idn.layoutHtml ?? '');
+  layoutAtOpen = layoutCode.value;
+  el('#layout-who').textContent = idn.email;
+  el('#layout-hint').textContent = t('layout.hint', { content: layoutToken('content') });
+  el('#layout-ph').innerHTML = ['content', 'signature', 'first', 'last', 'name', 'company', 'date'].map((k) => `<button type="button" class="link" data-layout-ph="${k}">${esc(layoutToken(k))}</button>`).join('');
+  el<HTMLInputElement>('#layout-new').checked = !!idn.layoutNew;
+  el<HTMLButtonElement>('#btn-layout-remove').hidden = !idn.layoutHtml;
+  el('#layout-error').textContent = '';
+  layoutDlg.showModal();
+  layoutCode.focus();
+  layoutCode.setSelectionRange(0, 0);
+}
+
+const layoutExample = () => `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f3f4f2">
+  <tr><td align="center" style="padding:24px 12px">
+    <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="width:100%;max-width:600px;background:#ffffff;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#1f2126">
+      <tr><td style="padding:18px 28px;background:#177e78;color:#ffffff;font-size:18px;font-weight:bold">${esc(layoutIdn?.name ?? '')}</td></tr>
+      <tr><td style="padding:24px 28px">
+        ${layoutToken('content')}
+      </td></tr>
+      <tr><td style="padding:16px 28px;border-top:1px solid #dddddd;color:#666666;font-size:12px">${esc(layoutIdn?.name ?? '')} · ${esc(layoutIdn?.email ?? '')}</td></tr>
+    </table>
+  </td></tr>
+</table>`;
+const mayReplaceLayout = () => !layoutCode.value.trim() || confirm(t('layout.replace'));
+el('#btn-layout-example').addEventListener('click', () => mayReplaceLayout() && setLayoutCode(layoutExample()));
+el('#btn-layout-file').addEventListener('click', async () => {
+  try {
+    const html = await window.api.settings.signatureFile(true);
+    if (html !== null && mayReplaceLayout()) setLayoutCode(html);
+  } catch (err) {
+    el('#layout-error').textContent = errMsg(err);
+  }
+});
+el('#layout-ph').addEventListener('mousedown', (e) => e.preventDefault()); // keep the caret in the code
+el('#layout-ph').addEventListener('click', (e) => {
+  const k = (e.target as HTMLElement).dataset.layoutPh;
+  if (!k) return;
+  layoutCode.focus();
+  document.execCommand('insertText', false, layoutToken(k));
+});
+const mayLeaveLayout = () => layoutCode.value === layoutAtOpen || confirm(t('layout.discard'));
+el('#btn-layout-cancel').addEventListener('click', () => mayLeaveLayout() && layoutDlg.close());
+layoutDlg.addEventListener('cancel', (e) => !mayLeaveLayout() && e.preventDefault());
+
+// saved right away, like pressing "Save" in the settings
+function storeLayout(html: string): void {
+  if (!layoutIdn) return;
+  if (html) layoutIdn.layoutHtml = html;
+  else delete layoutIdn.layoutHtml;
+  layoutIdn.layoutNew = !!html && el<HTMLInputElement>('#layout-new').checked;
+  layoutDlg.close();
+  renderSettings();
+  el('#btn-settings-save').click();
+}
+el('#btn-layout-save').addEventListener('click', () => {
+  const html = unfoldImgs(layoutCode.value).trim();
+  if (html && !layoutHas(html, LAYOUT_CONTENT)) return void (el('#layout-error').textContent = t('layout.needContent', { content: layoutToken('content') }));
+  storeLayout(html);
+});
+el('#btn-layout-remove').addEventListener('click', () => confirm(t('layout.confirmRemove')) && storeLayout(''));
+
 // Many senders stay manageable: one line per sender (name, address, start of the signature),
 // only one opened for editing at a time; accounts can be folded, a filter finds a sender quickly
 let openIdn: Identity | null = null;
@@ -624,6 +723,7 @@ function identityCard(idn: Identity, i: number, acc: Account): string {
       <span class="idn-who"><b>${esc(idn.name || acc.name)}</b><span>${esc(idn.email || '–')}</span></span>
       <span class="idn-sig${sig ? '' : ' none'}">${esc(sig || t('settings.noSignature'))}</span>
       ${idn.signatureHtml ? '<span class="idn-tag">HTML</span>' : ''}
+      ${idn.layoutHtml ? `<span class="idn-tag">${esc(t('layout.tag'))}</span>` : ''}
       ${idn.aliasPattern ? `<span class="idn-tag" title="${esc(idn.aliasPattern)}">${esc(t('identity.dynamicAlias'))}</span>` : ''}
       <span class="idn-tag${idn.primary ? ' main' : ''}">${esc(idn.primary ? t('settings.mainTag') : t('identity.alias'))}</span>
     </button>`;
@@ -634,6 +734,11 @@ function identityCard(idn: Identity, i: number, acc: Account): string {
         <label class="grow">${esc(t('settings.senderAddress'))}<input data-list="id" data-i="${i}" data-k="email" value="${esc(idn.email)}" ${idn.primary ? 'disabled' : 'placeholder="info@example.com"'}></label>
       </div>
       ${signatureBlock(idn, i, acc)}
+      <div class="sig-head"><span>${esc(t('layout.title'))}</span></div>
+      <div class="sig-actions">
+        <button type="button" class="btn ghost" data-layout-edit="${i}">${esc(t(idn.layoutHtml ? 'layout.edit' : 'layout.add'))}</button>
+        <span class="hint">${esc(t('layout.setHint'))}</span>
+      </div>
       <label>${esc(t('identity.aliasPattern'))}<input data-list="id" data-i="${i}" data-k="aliasPattern" value="${esc(idn.aliasPattern ?? '')}" placeholder="shop-.*@example\.com" spellcheck="false" autocomplete="off"></label>
       <p class="hint">${esc(t('identity.aliasPatternHint'))}</p>
       <div class="set-card-foot">${
@@ -910,6 +1015,8 @@ el('#settings-body').addEventListener('click', (e) => {
       .catch((err) => (el('#settings-error').textContent = errMsg(err)));
     return;
   }
+  const layoutEdit = tgt.closest<HTMLElement>('[data-layout-edit]')?.dataset.layoutEdit;
+  if (layoutEdit !== undefined) return openLayoutDialog(editIdentities[Number(layoutEdit)]);
   const srcToggle = tgt.closest<HTMLElement>('[data-sig-srctoggle]')?.dataset.sigSrctoggle;
   if (srcToggle !== undefined) {
     const src = el('#settings-body').querySelector<HTMLTextAreaElement>(`[data-sig-src="${srcToggle}"]`);

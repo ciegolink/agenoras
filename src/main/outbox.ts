@@ -4,7 +4,7 @@ import { t } from './i18n';
 import type { OutgoingMail } from './smtp';
 
 // Outbox: mails after the undo delay, while they are handed to the server, and those that failed.
-// Kept on disk so a mail is never lost – not when sending fails, not when the app is closed meanwhile.
+// Also mails to be sent later ("scheduled"). Kept on disk so a mail is never lost – not when sending fails, not when the app is closed meanwhile.
 
 export interface OutboxItem {
   id: string;
@@ -12,7 +12,8 @@ export interface OutboxItem {
   from: string;
   to: string[];
   subject: string;
-  status: 'sending' | 'failed';
+  status: 'sending' | 'failed' | 'scheduled';
+  sendAt?: string; // ISO, "send later"
   done: number; // "individually to each": how many are out
   total: number;
   error: string;
@@ -39,9 +40,11 @@ export const outboxItem = (id: string) => all().find((x) => x.id === id);
 // reopened for editing (those come from the original mail on the server)
 export const outboxList = (): OutboxView[] => all().map(({ mail, ...x }) => ({ ...x, editable: !mail.forward?.indexes?.length }));
 
+export const dueOutbox = (now = Date.now()) => all().filter((x) => x.status === 'scheduled' && Date.parse(x.sendAt ?? '') <= now);
+
 export const outboxBusy = () => all().some((x) => x.status === 'sending');
 
-export function addOutbox(accountId: string, from: string, mail: OutgoingMail): OutboxItem {
+export function addOutbox(accountId: string, from: string, mail: OutgoingMail, sendAt?: string): OutboxItem {
   const to = mail.individual?.length ? mail.individual.map((x) => x.to) : [...mail.to, ...mail.cc, ...mail.bcc];
   const item: OutboxItem = {
     id: crypto.randomUUID(),
@@ -49,7 +52,8 @@ export function addOutbox(accountId: string, from: string, mail: OutgoingMail): 
     from,
     to,
     subject: mail.subject,
-    status: 'sending',
+    status: sendAt ? 'scheduled' : 'sending',
+    ...(sendAt ? { sendAt } : {}),
     done: 0,
     total: mail.individual?.length || 1,
     error: '',

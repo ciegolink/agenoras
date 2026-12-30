@@ -52,6 +52,16 @@ export function setOfflineBusy(fn: () => boolean): void {
 // failed runs in a row per account: one dropout is retried quietly, only a second one is reported
 const failRuns = new Map<string, number>();
 const RETRY = 2 * 60_000;
+let running = false;
+let lastEnd = 0;
+
+// An account is connected again: if its last sync failed, catch up now instead of at the next regular run.
+// At most once a minute, in case the connection comes and goes. A run in progress sees to itself.
+export function offlineReconnected(accountId: string): void {
+  if (running || !failRuns.has(accountId)) return;
+  if (timer) clearTimeout(timer);
+  timer = setTimeout(restartOffline, Math.max(5_000, lastEnd + 60_000 - Date.now()));
+}
 // called when the copy of an account was deleted (main.ts frees the disk space then)
 export function onOfflineCleared(fn: () => void): void {
   afterClear = fn;
@@ -80,7 +90,18 @@ export function restartOffline(): void {
   if (timer) clearTimeout(timer);
   timer = setTimeout(restartOffline, EVERY);
   const prev = current ?? Promise.resolve();
-  current = prev.then(() => (g === gen ? run(g) : undefined)).catch(() => {});
+  current = prev
+    .then(async () => {
+      if (g !== gen) return;
+      running = true;
+      try {
+        await run(g);
+      } finally {
+        running = false;
+        lastEnd = Date.now();
+      }
+    })
+    .catch(() => {});
 }
 
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -92,7 +113,7 @@ async function run(g: number): Promise<void> {
   const stale = () => g !== gen;
   const errors: string[] = [];
   let cleared = false;
-  let retrySoon = false;
+  let retryIn = 0; // shortest wait of the failed accounts
   for (const acc of listAccounts()) {
     if (stale()) return;
     const days = isPop(acc) || acc.private ? 0 : daysOf(acc.id); // POP3 keeps its mails locally anyway; private accounts leave no copies
@@ -179,8 +200,11 @@ async function run(g: number): Promise<void> {
       const msg = friendlyError(err);
       const runs = (failRuns.get(acc.id) ?? 0) + 1;
       failRuns.set(acc.id, runs);
-      if (runs === 1) retrySoon = true; // a dropout (server busy, connection reset): quietly once more
-      else {
+      // again after 2, 4, 8 … minutes, so the error does not stay long after the connection is back
+      const wait = Math.min(EVERY, RETRY * 2 ** Math.min(runs - 1, 10));
+      retryIn = retryIn ? Math.min(retryIn, wait) : wait;
+      // the first time it may be a dropout (server busy, connection reset): quietly once more
+      if (runs > 1) {
         errors.push(`${acc.email}: ${msg}`);
         log('warn', 'Offline', acc.email, msg);
       }
@@ -193,10 +217,10 @@ async function run(g: number): Promise<void> {
   }
   const any = listAccounts().some((a) => daysOf(a.id));
   if (!any) return report({ state: 'off', phase: undefined, account: undefined, folder: undefined, done: 0, total: 0, error: undefined }, true);
-  if (retrySoon && timer) {
+  if (retryIn && timer) {
     clearTimeout(timer);
-    timer = setTimeout(restartOffline, RETRY);
+    timer = setTimeout(restartOffline, retryIn);
   }
-  if (!errors.length && !retrySoon) setKv('offline:finished', new Date().toISOString());
+  if (!errors.length && !retryIn) setKv('offline:finished', new Date().toISOString());
   report({ state: errors.length ? 'error' : 'idle', phase: undefined, account: undefined, folder: undefined, done: 0, total: 0, error: errors.join(' · ') || undefined }, true);
 }

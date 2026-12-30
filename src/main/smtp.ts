@@ -3,6 +3,7 @@ import MailComposer from 'nodemailer/lib/mail-composer';
 import addressparser from 'nodemailer/lib/addressparser';
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { Account, getAccount, getPassword } from './accounts';
 import { accessToken } from './oauth';
 import { appendToSent, getAttachmentFiles } from './imap';
@@ -32,6 +33,8 @@ export interface OutgoingMail {
   // "Individually to each": one separate mail per recipient (already personalized)
   individual?: { to: string; subject: string; text: string; html?: string }[];
   draftHtml?: string; // only for the outbox: the editor content, to open the mail for editing again
+  htmlSource?: string; // only for the outbox: written in HTML mode – the code as typed
+  layout?: boolean; // only for the outbox: with the sender's layout or not
   answers?: { accountId: string; folder: string; uid: number; kind: 'reply' | 'forward'; messageId?: string }; // the original, marked after sending
 }
 
@@ -78,7 +81,25 @@ function addresses(list: string[]): { name: string; address: string }[] {
 
 const mb = (bytes: number) => (bytes / 1024 / 1024).toLocaleString(i18nData().locale, { maximumFractionDigits: 1 });
 
-type Attachment = { filename: string; path?: string; content?: Buffer; contentType?: string };
+type Attachment = { filename: string; path?: string; content?: Buffer; contentType?: string; cid?: string; contentDisposition?: 'inline' };
+
+// Images in the text (data: URLs: logo, signature, inserted pictures) → embedded parts the HTML refers to.
+// Gmail and Outlook don't show data: images.
+function embedImages(html: string): { html: string; images: Attachment[] } {
+  const images: Attachment[] = [];
+  const known = new Map<string, string>();
+  const out = html.replace(/(<img\b[^>]*?\ssrc\s*=\s*["'])data:image\/([\w.+-]+)(?:;[\w.+-]+=[^;,"']*)*;base64,([^"']+)/gi, (_all, pre: string, type: string, data: string) => {
+    let cid = known.get(data);
+    if (!cid) {
+      cid = `${crypto.randomUUID()}@agenoras`;
+      known.set(data, cid);
+      const ext = type.toLowerCase().replace('jpeg', 'jpg').replace('svg+xml', 'svg');
+      images.push({ filename: `image-${images.length + 1}.${ext}`, content: Buffer.from(data, 'base64'), contentType: `image/${type.toLowerCase()}`, cid, contentDisposition: 'inline' });
+    }
+    return `${pre}cid:${cid}`;
+  });
+  return { html: out, images };
+}
 
 async function collectAttachments(mail: OutgoingMail): Promise<Attachment[]> {
   const attachments: Attachment[] = [];
@@ -137,18 +158,18 @@ export async function sendMail(
     const cc = addresses(ccList);
     const bcc = addresses(bccList);
     if (!to.length && !cc.length && !bcc.length) throw new Error(t('err.noRecipient'));
+    const body = embedImages(html ?? '');
     const raw = await new MailComposer({
       from,
       to: to.length ? to : undefined,
       cc: cc.length ? cc : undefined,
       subject,
       text,
-      html: html || undefined,
-      attachDataUrls: true, // inserted images (data:) become embedded attachments
+      html: body.html || undefined,
       priority: mail.priority === 'high' || mail.priority === 'low' ? mail.priority : undefined,
       inReplyTo: mail.inReplyTo || undefined,
       references: mail.references?.length ? mail.references : undefined,
-      attachments,
+      attachments: [...body.images, ...attachments],
       icalEvent: mail.icalEvent ? { method: mail.icalEvent.method, content: mail.icalEvent.content, filename: 'invite.ics' } : undefined,
     })
       .compile()
